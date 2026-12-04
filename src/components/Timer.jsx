@@ -1,0 +1,112 @@
+import { useEffect, useState } from "react";
+import { Button, Card, CardContent, CardHeader, CardTitle, Input, Progress, cn } from "@streamuilib/react";
+import { Pause, Play, RotateCcw, Timer as TimerIcon } from "lucide-react";
+import { useStore } from "../state/store.jsx";
+import { playAlarm, unlockAudio } from "../lib/sound.js";
+
+export const fmt = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+export function remainingOf(timer, now = Date.now()) {
+  return timer.endsAt ? Math.max(0, timer.endsAt - now) : Math.max(0, timer.remaining);
+}
+
+/** Reloj global: detecta el fin y suena (una sola vez, aunque se refresque la página). */
+export function useTimerTicker() {
+  const { state, dispatch } = useStore();
+  const [now, setNow] = useState(Date.now());
+  const t = state.timer;
+  useEffect(() => {
+    if (!t.endsAt) return;
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [t.endsAt]);
+  useEffect(() => {
+    if (t.endsAt && now >= t.endsAt && t.firedAt !== t.endsAt) {
+      dispatch({ type: "TIMER_FIRED", at: t.endsAt });
+      playAlarm();
+    }
+  }, [now, t.endsAt, t.firedAt, dispatch]);
+  return { remaining: remainingOf(t, now), running: !!t.endsAt, finished: !!t.firedAt && !t.endsAt };
+}
+
+const PRESETS = [1, 2, 3, 5, 8, 10];
+
+export default function TimerCard({ ticker }) {
+  const { state, dispatch } = useStore();
+  const t = state.timer;
+  const [mins, setMins] = useState(String(t.minutes));
+  const { remaining, running, finished } = ticker;
+  const total = t.minutes * 60000;
+
+  useEffect(() => setMins(String(t.minutes)), [t.minutes]);
+
+  return (
+    <Card tone={finished ? "pink" : running ? "lime" : "paper"}>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2">
+          <TimerIcon className="size-5" /> Timer del día
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className={cn("border-2 border-ink bg-paper-raised py-1 text-center font-mono text-5xl font-black tabular-nums", finished && "timer-flash")}>
+          {finished ? "¡TIEMPO!" : fmt(remaining)}
+        </div>
+        <Progress value={total ? total - remaining : 0} max={total || 1} tone={finished ? "pink" : "lime"} aria-label="Tiempo transcurrido" />
+        <div className="flex flex-wrap gap-2">
+          {running ? (
+            <Button onClick={() => dispatch({ type: "TIMER_PAUSE" })}>
+              <Pause /> Pausar
+            </Button>
+          ) : (
+            <Button
+              onClick={() => {
+                unlockAudio();
+                if (finished) dispatch({ type: "TIMER_RESET" });
+                dispatch({ type: "TIMER_START" });
+              }}
+            >
+              <Play /> {remaining < total && remaining > 0 ? "Seguir" : "Iniciar"}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={() => dispatch({ type: "TIMER_RESET" })}>
+            <RotateCcw /> Reiniciar
+          </Button>
+          <Button variant="secondary" onClick={() => dispatch({ type: "TIMER_ADD", ms: 60000 })}>
+            +1 min
+          </Button>
+          <Button variant="secondary" onClick={() => dispatch({ type: "TIMER_ADD", ms: 30000 })}>
+            +30 s
+          </Button>
+        </div>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            dispatch({ type: "TIMER_SET", minutes: mins });
+          }}
+        >
+          <label htmlFor="timer-min" className="text-sm font-semibold">
+            Minutos
+          </label>
+          <Input id="timer-min" type="number" min="0.5" max="120" step="0.5" value={mins} onChange={(e) => setMins(e.target.value)} frameClassName="w-24" className="h-9" />
+          <Button type="submit" size="sm" variant="secondary">
+            Fijar
+          </Button>
+        </form>
+        <div className="flex flex-wrap gap-1.5">
+          {PRESETS.map((m) => (
+            <Button key={m} size="sm" variant={t.minutes === m ? "blue" : "secondary"} onClick={() => dispatch({ type: "TIMER_SET", minutes: m })}>
+              {m}′
+            </Button>
+          ))}
+          <Button size="sm" variant="secondary" onClick={() => (unlockAudio(), playAlarm())} title="Probar sonido">
+            🔔
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

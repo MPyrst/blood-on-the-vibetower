@@ -1,0 +1,229 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { cn } from "@streamuilib/react";
+import { ROLES } from "../data/roles.js";
+import { isEvil, isGood } from "../state/logic.js";
+
+/**
+ * Ronda de jugadores en círculo con drag & drop (mouse y táctil).
+ * Arrastrar un asiento sobre otro los intercambia (o inserta, según moveMode).
+ * Un toque sin arrastrar llama a onSeatClick.
+ */
+export default function SeatCircle({
+  state,
+  onSeatClick,
+  onMove,
+  moveMode = "swap",
+  showRoles = true,
+  highlight = [],
+  selected = {},
+  marks = {},
+  picking = false,
+  draggable = true,
+  children,
+}) {
+  const players = state.players;
+  const box = useRef(null);
+  const [size, setSize] = useState(500);
+  const [drag, setDrag] = useState(null); // {id, x, y, over}
+  const start = useRef(null);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setSize(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const n = Math.max(players.length, 1);
+  const radius = size * 0.39;
+  const token = Math.max(56, Math.min(124, ((2 * Math.PI * radius) / n) * 0.74, size * 0.24));
+
+  const centerOf = (i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+    return { x: size / 2 + radius * Math.cos(a), y: size / 2 + radius * Math.sin(a) };
+  };
+
+  const local = (e) => {
+    const r = box.current.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const findOver = (pt, selfId) => {
+    let best = null;
+    let bestD = token * 0.75;
+    players.forEach((p, i) => {
+      if (p.id === selfId) return;
+      const c = centerOf(i);
+      const d = Math.hypot(c.x - pt.x, c.y - pt.y);
+      if (d < bestD) {
+        bestD = d;
+        best = p.id;
+      }
+    });
+    return best;
+  };
+
+  const onPointerDown = (e, id) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    start.current = { id, ...local(e), pointerId: e.pointerId, moved: false };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e) => {
+    const st = start.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const pt = local(e);
+    if (!st.moved && Math.hypot(pt.x - st.x, pt.y - st.y) > 8) {
+      if (!draggable || picking) return;
+      st.moved = true;
+    }
+    if (st.moved) setDrag({ id: st.id, ...pt, over: findOver(pt, st.id) });
+  };
+  const onPointerUp = (e) => {
+    const st = start.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    start.current = null;
+    if (st.moved) {
+      const over = findOver(local(e), st.id);
+      if (over) onMove?.(st.id, over);
+      setDrag(null);
+    } else {
+      onSeatClick?.(st.id);
+    }
+  };
+  const onPointerCancel = () => {
+    start.current = null;
+    setDrag(null);
+  };
+
+  useEffect(() => {
+    const esc = (e) => e.key === "Escape" && onPointerCancel();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, []);
+
+  return (
+    <div ref={box} className="relative mx-auto aspect-square w-full max-w-[min(100%,82vh)] select-none">
+      {/* aro */}
+      <div
+        className="pointer-events-none absolute rounded-full border-2 border-dashed border-ink/25"
+        style={{ left: size / 2 - radius, top: size / 2 - radius, width: radius * 2, height: radius * 2 }}
+      />
+      {/* centro */}
+      <div
+        className="absolute flex flex-col items-center justify-center text-center"
+        style={{
+          left: size / 2 - radius + token * 0.62,
+          top: size / 2 - radius + token * 0.62,
+          width: Math.max(0, radius * 2 - token * 1.24),
+          height: Math.max(0, radius * 2 - token * 1.24),
+        }}
+      >
+        {children}
+      </div>
+
+      {players.map((p, i) => {
+        const dragging = drag?.id === p.id;
+        const c = dragging ? { x: drag.x, y: drag.y } : centerOf(i);
+        const role = p.role ? ROLES[p.role] : null;
+        const good = isGood(p);
+        const evil = isEvil(p);
+        const isOver = drag?.over === p.id;
+        const sel = selected[p.id];
+        const hl = highlight.includes(p.id);
+        return (
+          <div
+            key={p.id}
+            role="button"
+            tabIndex={0}
+            aria-label={`${p.name}${role && showRoles ? `, ${role.name}` : ""}${p.alive ? "" : ", muerto"}`}
+            onPointerDown={(e) => onPointerDown(e, p.id)}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerCancel}
+            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSeatClick?.(p.id))}
+            className={cn(
+              "seat-token absolute flex flex-col items-center justify-center gap-0.5 border-2 border-ink px-1 text-center shadow-brutal-sm outline-none",
+              "transition-[box-shadow,transform,background-color] duration-150 focus-visible:ring-4 focus-visible:ring-blue",
+              picking ? "cursor-crosshair" : draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+              showRoles && good === true && "bg-blue-soft",
+              showRoles && evil && "bg-pink-soft",
+              (!showRoles || !role) && "bg-paper-raised",
+              !p.alive && "bg-paper-sunken! opacity-70",
+              dragging && "z-50 scale-110 shadow-brutal-lg",
+              isOver && "ring-4 ring-lime",
+              hl && "ring-4 ring-orange",
+              sel && "ring-4 ring-lime",
+            )}
+            style={{
+              left: c.x - token / 2,
+              top: c.y - token / 2,
+              width: token,
+              height: token,
+              borderRadius: 18,
+              transition: dragging ? "none" : undefined,
+            }}
+          >
+            <span className="absolute -top-2.5 -left-2.5 grid size-6 place-items-center rounded-full border-2 border-ink bg-paper-raised text-[11px] font-bold">
+              {i + 1}
+            </span>
+            {sel && (
+              <span className="absolute -top-2.5 -right-2.5 border-2 border-ink bg-lime px-1 text-[11px] font-bold text-on-bright">
+                {sel}
+              </span>
+            )}
+            {showRoles && role && (
+              <span className="leading-none" style={{ fontSize: token * 0.26 }} aria-hidden>
+                {p.alive ? role.icon : "💀"}
+              </span>
+            )}
+            {!showRoles && !p.alive && (
+              <span style={{ fontSize: token * 0.24 }} aria-hidden>
+                💀
+              </span>
+            )}
+            <span
+              className={cn("w-full truncate font-bold leading-tight", !p.alive && "line-through")}
+              style={{ fontSize: Math.max(11, token * 0.15) }}
+            >
+              {p.name}
+            </span>
+            {showRoles && role && (
+              <span className="w-full truncate leading-tight text-ink-muted" style={{ fontSize: Math.max(9, token * 0.11) }}>
+                {role.name}
+                {p.role === "borracho" && p.drunkAs ? ` (${ROLES[p.drunkAs].name})` : ""}
+              </span>
+            )}
+            <StatusRow p={p} state={state} showRoles={showRoles} extra={marks[p.id]} size={token} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function StatusRow({ p, state, showRoles, extra = [], size }) {
+  const items = [];
+  if (!p.alive) items.push(p.deadVote ? ["🗳️", "Tiene su voto de muerto"] : ["🚫", "Ya usó su voto de muerto"]);
+  if (showRoles) {
+    if (p.poisoned) items.push(["🧪", "Envenenado"]);
+    if (p.role === "borracho") items.push(["🍺", "Borracho"]);
+    if (state.redHerring === p.id) items.push(["🎯", "Falso positivo de la Adivina"]);
+  }
+  for (const e of extra) items.push(e);
+  if (!items.length) return null;
+  return (
+    <span className="absolute -bottom-3 left-1/2 flex -translate-x-1/2 gap-0.5">
+      {items.map(([icon, title], k) => (
+        <span
+          key={k}
+          title={title}
+          className="grid place-items-center rounded-full border-2 border-ink bg-paper-raised"
+          style={{ width: Math.max(20, size * 0.22), height: Math.max(20, size * 0.22), fontSize: Math.max(10, size * 0.12) }}
+        >
+          {icon}
+        </span>
+      ))}
+    </span>
+  );
+}

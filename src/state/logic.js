@@ -1,0 +1,251 @@
+import { ROLES, TEAMS, rolesOfTeam } from "../data/roles.js";
+
+export const teamOf = (p) => (p?.role ? ROLES[p.role].team : null);
+export const isGood = (p) => (p?.role ? TEAMS[teamOf(p)].good : null);
+export const isEvil = (p) => (p?.role ? !TEAMS[teamOf(p)].good : false);
+export const isDrunk = (p) => p?.role === "borracho";
+/** Borracho o envenenado: la habilidad no funciona y la info puede ser falsa. */
+export const isImpaired = (p) => !!p && (p.poisoned || isDrunk(p));
+
+export const byId = (state, id) => state.players.find((p) => p.id === id);
+export const nameOf = (state, id) => byId(state, id)?.name ?? "—";
+export const roleName = (id) => (id ? ROLES[id]?.name : "—");
+export const alivePlayers = (state) => state.players.filter((p) => p.alive);
+export const playersWithRole = (state, roleId) => state.players.filter((p) => p.role === roleId);
+export const inPlay = (state, roleId) => state.players.some((p) => p.role === roleId);
+
+/** Jugadores que "creen" tener ese rol: el titular real o el Borracho que cree serlo. */
+export const holdersOf = (state, roleId) =>
+  state.players.filter((p) => p.role === roleId || (p.role === "borracho" && p.drunkAs === roleId));
+
+/** Rol que el jugador cree tener (el Borracho cree que es su civil). */
+export const believedRole = (p) => (p?.role === "borracho" && p.drunkAs ? p.drunkAs : p?.role);
+
+export const votesNeeded = (state) => Math.ceil(alivePlayers(state).length / 2);
+
+/** Pares de jugadores malvados sentados juntos (ronda circular, vivos o muertos). */
+export function chefPairs(state) {
+  const ps = state.players;
+  const n = ps.length;
+  if (n < 2) return 0;
+  let pairs = 0;
+  for (let i = 0; i < n; i++) {
+    if (isEvil(ps[i]) && isEvil(ps[(i + 1) % n])) pairs++;
+  }
+  return pairs;
+}
+
+/** Vecinos vivos más cercanos a cada lado. */
+export function aliveNeighbors(state, id) {
+  const ps = state.players;
+  const n = ps.length;
+  const i = ps.findIndex((p) => p.id === id);
+  if (i < 0) return [];
+  const found = [];
+  for (let k = 1; k < n; k++) {
+    const p = ps[(i - k + n) % n];
+    if (p.alive && p.id !== id) {
+      found.push(p);
+      break;
+    }
+  }
+  for (let k = 1; k < n; k++) {
+    const p = ps[(i + k) % n];
+    if (p.alive && p.id !== id) {
+      if (!found.some((f) => f.id === p.id)) found.push(p);
+      break;
+    }
+  }
+  return found;
+}
+
+export function empathCount(state, id) {
+  return aliveNeighbors(state, id).filter(isEvil).length;
+}
+
+export function fortuneResult(state, ids) {
+  return ids.some((id) => {
+    const p = byId(state, id);
+    return p && (p.role === "diablillo" || state.redHerring === id);
+  });
+}
+
+export const shuffle = (arr) => {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
+export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+/** Roles buenos que no están en juego (ni como falso rol del Borracho). */
+export function goodRolesNotInPlay(state) {
+  const used = new Set(state.players.flatMap((p) => [p.role, p.drunkAs].filter(Boolean)));
+  return [...rolesOfTeam("civil"), ...rolesOfTeam("forastero")].filter((r) => !used.has(r));
+}
+
+/**
+ * Sugerencia para Lavandera / Bibliotecario / Investigador.
+ * Si quien recibe la info está borracho/envenenado se sugiere info falsa.
+ */
+export function suggestPingInfo(state, team, receiverId) {
+  const receiver = byId(state, receiverId);
+  const others = state.players.filter((p) => p.id !== receiverId);
+  const impaired = isImpaired(receiver);
+  const targets = others.filter((p) => teamOf(p) === team);
+  if (!impaired) {
+    if (!targets.length) return { none: true };
+    const t = pick(targets);
+    const decoy = pick(others.filter((p) => p.id !== t.id));
+    const pair = shuffle([t.id, decoy?.id].filter(Boolean));
+    return { p1: pair[0], p2: pair[1], role: t.role };
+  }
+  // Info falsa: un rol del equipo y 2 jugadores que no lo tienen.
+  const role = pick(rolesOfTeam(team));
+  const pair = shuffle(others.filter((p) => p.role !== role)).slice(0, 2);
+  return { p1: pair[0]?.id, p2: pair[1]?.id, role, fake: true };
+}
+
+// ---------------------------------------------------------------------------
+// Orden de la noche
+// ---------------------------------------------------------------------------
+
+const FIRST_NIGHT = [
+  "_dusk",
+  "_minions",
+  "_demon",
+  "envenenador",
+  "lavandera",
+  "bibliotecario",
+  "investigador",
+  "chef",
+  "empatica",
+  "adivina",
+  "espia",
+  "_dawn",
+];
+
+const OTHER_NIGHTS = [
+  "_dusk",
+  "envenenador",
+  "monje",
+  "_newdemon",
+  "diablillo",
+  "criador",
+  "empatica",
+  "adivina",
+  "sepulturero",
+  "espia",
+  "_dawn",
+];
+
+export const diedThisNight = (state, n) =>
+  state.players.filter((p) => !p.alive && p.death?.when === "noche" && p.death?.n === n);
+
+/**
+ * Pasos de la noche n. Cada paso: { id, role, holders, title, active, skipReason }.
+ * Los roles que no están en juego no aparecen; los que no despiertan se muestran tachados.
+ */
+export function nightSteps(state, n) {
+  const order = n === 1 ? FIRST_NIGHT : OTHER_NIGHTS;
+  const steps = [];
+  const evil = state.players.filter(isEvil);
+
+  for (const id of order) {
+    if (id === "_dusk") {
+      steps.push({ id, title: "Anochecer", icon: "🌙", active: true });
+      continue;
+    }
+    if (id === "_dawn") {
+      steps.push({ id, title: "Amanecer", icon: "🌅", active: true });
+      continue;
+    }
+    if (id === "_minions") {
+      const minions = state.players.filter((p) => teamOf(p) === "minion");
+      if (!minions.length) continue;
+      steps.push({
+        id,
+        title: "Info de Minions",
+        icon: "👥",
+        holders: minions.map((p) => p.id),
+        active: true,
+      });
+      continue;
+    }
+    if (id === "_demon") {
+      const demons = playersWithRole(state, "diablillo");
+      if (!demons.length) continue;
+      steps.push({
+        id,
+        title: "Info del Demonio",
+        icon: "😈",
+        holders: demons.map((p) => p.id),
+        active: true,
+      });
+      continue;
+    }
+    if (id === "_newdemon") {
+      if (!state.pendingNewDemon) continue;
+      steps.push({
+        id,
+        title: "Nuevo Demonio",
+        icon: "💋",
+        holders: [state.pendingNewDemon],
+        active: true,
+      });
+      continue;
+    }
+
+    // Pasos de rol
+    const holders = holdersOf(state, id);
+    if (!holders.length) continue;
+    const role = ROLES[id];
+    let active = holders.some((p) => p.alive);
+    let skipReason = active ? null : "Muerto: no se despierta";
+
+    if (id === "criador") {
+      const died = holders.some((p) => !p.alive && p.death?.when === "noche" && p.death?.n === n);
+      active = died;
+      skipReason = died ? null : "Solo se despierta si murió esta noche";
+    }
+    if (id === "sepulturero" && active) {
+      const ex = state.lastExecution;
+      if (!ex || ex.day !== n - 1) {
+        active = false;
+        skipReason = "Hoy no hubo ejecución";
+      }
+    }
+    if (id === "diablillo" && evil.length === 0) active = false;
+
+    steps.push({
+      id,
+      role: id,
+      title: role.name,
+      icon: role.icon,
+      holders: holders.map((p) => p.id),
+      active,
+      skipReason,
+    });
+  }
+  return steps;
+}
+
+/** Condiciones de victoria derivadas del estado (además de las que disparan alertas). */
+export function winCheck(state) {
+  if (state.phase !== "game") return null;
+  if (state.winner) return state.winner;
+  const demons = playersWithRole(state, "diablillo");
+  if (demons.length && demons.every((p) => !p.alive)) {
+    return { team: "bien", reason: "El Demonio está muerto." };
+  }
+  const alive = alivePlayers(state);
+  if (alive.length <= 2 && alive.some((p) => p.role === "diablillo")) {
+    return { team: "mal", reason: "Quedan solo 2 jugadores vivos y uno es el Demonio." };
+  }
+  return null;
+}
+
+export const phaseLabel = (state) =>
+  state.phase !== "game" ? "Preparación" : state.isNight ? `Noche ${state.night}` : `Día ${state.day}`;

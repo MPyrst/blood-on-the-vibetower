@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import "@streamuilib/react/theme.css";
+@source "../node_modules/@streamuilib/react/dist";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Modo oscuro: se redefinen los tokens del tema de StreamUI. */
+.dark {
+  --paper: oklch(0.2 0.012 270);
+  --paper-raised: oklch(0.255 0.014 270);
+  --paper-sunken: oklch(0.165 0.01 270);
+  --ink: oklch(0.94 0.008 110);
+  --ink-muted: oklch(0.74 0.01 270);
+  --ink-faint: oklch(0.94 0.008 110 / 0.12);
+  --on-bright: oklch(0.17 0.01 270);
+  --lime-soft: oklch(0.34 0.07 127);
+  --pink-soft: oklch(0.33 0.07 354);
+  --blue-soft: oklch(0.33 0.06 225);
+  --violet-soft: oklch(0.33 0.06 300);
+  --orange-soft: oklch(0.34 0.07 60);
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.seat-token {
+  touch-action: none;
+}
+
+@keyframes timer-flash {
+  50% {
+    background: var(--pink);
+    color: var(--on-bright);
+  }
+}
+.timer-flash {
+  animation: timer-flash 0.6s steps(1, end) infinite;
+}
