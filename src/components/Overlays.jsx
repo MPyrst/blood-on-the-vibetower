@@ -1,0 +1,144 @@
+import { useEffect } from "react";
+import { Alert, Badge, Button, Dialog, Input, Switch, Textarea } from "@streamuilib/react";
+import { useStore } from "../state/store.jsx";
+import { ROLES, rolesOfTeam } from "../data/roles.js";
+import { byId, isEvil, isGood } from "../state/logic.js";
+import { RoleSelect, TeamBadge } from "./ui.jsx";
+
+/** Pantalla completa con letra grande para mostrarle info a un jugador de noche. */
+export function ShowCard({ content, onClose }) {
+  useEffect(() => {
+    if (!content) return;
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [content, onClose]);
+  if (!content) return null;
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={content.title}
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex cursor-pointer flex-col items-center justify-center gap-6 bg-black p-6 text-center text-white"
+    >
+      <div className="text-2xl font-semibold opacity-80 sm:text-4xl">{content.title}</div>
+      <div className="max-w-[95vw] text-6xl leading-tight font-black break-words sm:text-8xl">{content.big}</div>
+      {content.lines?.map((l, i) => (
+        <div key={i} className="text-2xl font-semibold sm:text-4xl">
+          {l}
+        </div>
+      ))}
+      <div className="absolute bottom-4 text-sm opacity-50">Tocá para cerrar</div>
+    </div>
+  );
+}
+
+/** Alertas del motor de reglas (Virgen, Santo, Torre, Mujer Escarlata…). */
+export function AlertsDialog() {
+  const { state, dispatch } = useStore();
+  const a = state.alerts[0];
+  if (!a) return null;
+  const close = () => dispatch({ type: "DISMISS_ALERT", id: a.id });
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => !o && close()}
+      title={a.title}
+      footer={
+        a.actions?.length ? (
+          a.actions.map((act, i) => (
+            <Button
+              key={i}
+              variant={act.variant ?? "primary"}
+              onClick={() => {
+                if (act.action) dispatch(act.action);
+                close();
+              }}
+            >
+              {act.label}
+            </Button>
+          ))
+        ) : (
+          <Button onClick={close}>Entendido</Button>
+        )
+      }
+    >
+      <Alert tone={a.tone} icon={null}>
+        {a.text}
+      </Alert>
+      {state.alerts.length > 1 && <p className="mt-2 text-xs text-ink-muted">+{state.alerts.length - 1} alerta(s) más</p>}
+    </Dialog>
+  );
+}
+
+/** Ficha de un jugador: rol, estados y notas. */
+export function PlayerDialog({ playerId, onClose }) {
+  const { state, dispatch } = useStore();
+  const p = byId(state, playerId);
+  if (!p) return null;
+  const seat = state.players.indexOf(p) + 1;
+  const role = p.role ? ROLES[p.role] : null;
+  const civils = rolesOfTeam("civil");
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`${seat}. ${p.name}`} description={role ? role.ability : "Sin rol asignado"}>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {role && <TeamBadge team={role.team} />}
+          {role && <Badge tone={isGood(p) ? "blue" : "pink"}>{isEvil(p) ? "Malvado" : "Bueno"}</Badge>}
+          {p.formerRole && <Badge tone="paper">antes: {ROLES[p.formerRole].name}</Badge>}
+          {!p.alive && <Badge tone="paper">💀 {p.death?.cause ?? "muerto"}</Badge>}
+        </div>
+
+        <label className="flex flex-col gap-1 text-sm font-semibold">
+          Nombre
+          <Input value={p.name} onChange={(e) => dispatch({ type: "RENAME", id: p.id, name: e.target.value })} className="h-10" />
+        </label>
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm font-semibold">
+            Rol
+            <RoleSelect label="Rol" value={p.role} onChange={(v) => dispatch({ type: "CHANGE_ROLE", id: p.id, roleId: v })} />
+          </label>
+          {p.role === "borracho" && (
+            <label className="flex flex-col gap-1 text-sm font-semibold">
+              Cree que es
+              <RoleSelect label="Cree que es" roles={civils} value={p.drunkAs} onChange={(v) => dispatch({ type: "SET_DRUNK_AS", id: p.id, roleId: v })} />
+            </label>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <Toggle id="sw-alive" label="Vivo" checked={p.alive} onChange={() => dispatch({ type: "TOGGLE_ALIVE", id: p.id })} />
+          <Toggle id="sw-poison" label="🧪 Envenenado" checked={p.poisoned} onChange={() => dispatch({ type: "TOGGLE_POISON", id: p.id })} />
+          {!p.alive && <Toggle id="sw-vote" label="🗳️ Le queda su voto de muerto" checked={p.deadVote} onChange={() => dispatch({ type: "TOGGLE_DEAD_VOTE", id: p.id })} />}
+          {p.role !== "diablillo" && (
+            <Toggle
+              id="sw-rh"
+              label="🎯 Falso positivo de la Adivina"
+              checked={state.redHerring === p.id}
+              onChange={(v) => dispatch({ type: "SET", key: "redHerring", value: v ? p.id : null })}
+            />
+          )}
+        </div>
+
+        <label className="flex flex-col gap-1 text-sm font-semibold">
+          Notas (qué dice ser, qué info recibió…)
+          <Textarea rows={3} value={p.notes} onChange={(e) => dispatch({ type: "SET_NOTE", id: p.id, notes: e.target.value })} />
+        </label>
+      </div>
+    </Dialog>
+  );
+}
+
+function Toggle({ id, label, checked, onChange }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span id={id} className="text-sm font-semibold">
+        {label}
+      </span>
+      <Switch aria-labelledby={id} checked={checked} onCheckedChange={onChange} />
+    </div>
+  );
+}

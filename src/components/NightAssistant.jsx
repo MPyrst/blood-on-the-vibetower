@@ -1,0 +1,675 @@
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, cn } from "@streamuilib/react";
+import { ChevronLeft, ChevronRight, Eye, Minus, Plus, Sparkles, Sun, Undo2 } from "lucide-react";
+import { useStore } from "../state/store.jsx";
+import { ROLES } from "../data/roles.js";
+import {
+  aliveNeighbors,
+  byId,
+  chefPairs,
+  diedThisNight,
+  empathCount,
+  fortuneResult,
+  inPlay,
+  isImpaired,
+  nameOf,
+  nightSteps,
+  roleName,
+  suggestPingInfo,
+  teamOf,
+} from "../state/logic.js";
+import { PlayerSelect, RoleChip, RoleSelect } from "./ui.jsx";
+
+const SLOTS = {
+  envenenador: ["target"],
+  monje: ["target"],
+  diablillo: ["target"],
+  criador: ["target"],
+  adivina: ["p1", "p2"],
+  lavandera: ["p1", "p2"],
+  bibliotecario: ["p1", "p2"],
+  investigador: ["p1", "p2"],
+};
+const SLOT_LABEL = { target: "🎯", p1: "A", p2: "B" };
+const PING_TEAM = { lavandera: "civil", bibliotecario: "forastero", investigador: "minion" };
+
+export function useNight() {
+  const { state } = useStore();
+  const n = state.night;
+  const steps = useMemo(() => nightSteps(state, n), [state, n]);
+  const idx = Math.min(state.nights[n]?.step ?? 0, Math.max(steps.length - 1, 0));
+  const data = state.nights[n]?.data ?? {};
+  return { n, steps, idx, step: steps[idx], data };
+}
+
+/** Marcas para la ronda durante la noche. */
+export function nightDecorations(state, step, data) {
+  const highlight = step?.holders ?? [];
+  const selected = {};
+  const marks = {};
+  const add = (id, mark) => id && (marks[id] ??= []).push(mark);
+  if (step && SLOTS[step.id]) {
+    for (const k of SLOTS[step.id]) {
+      const id = data[step.id]?.[k];
+      if (id) selected[id] = selected[id] ? `${selected[id]}${SLOT_LABEL[k]}` : SLOT_LABEL[k];
+    }
+  }
+  add(data.monje?.target, ["🛡️", "Protegido por el Monje esta noche"]);
+  add(data.diablillo?.target, ["🗡️", "Atacado por el Diablillo esta noche"]);
+  return { highlight, selected, marks };
+}
+
+export default function NightAssistant({ setPicker, onShow }) {
+  const { state, dispatch } = useStore();
+  const { n, steps, idx, step, data } = useNight();
+  const [slot, setSlot] = useState(null);
+  const d = data[step?.id] ?? {};
+  const patch = (p) => dispatch({ type: "NIGHT_DATA", stepId: step.id, patch: p });
+
+  // Slot activo para elegir jugadores tocando la ronda
+  useEffect(() => {
+    const keys = SLOTS[step?.id];
+    if (!keys || !step.active) return setSlot(null);
+    const empty = keys.find((k) => !d[k]);
+    setSlot(empty ?? keys[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step?.id, step?.active]);
+
+  const choose = (key, id) => {
+    if (step.id === "envenenador") dispatch({ type: "POISON", targetId: id });
+    if (step.id === "diablillo" && d.resolved) return;
+    patch({ [key]: id });
+    const keys = SLOTS[step.id];
+    const next = keys[keys.indexOf(key) + 1];
+    setSlot(next ?? key);
+  };
+
+  useEffect(() => {
+    if (!slot) return setPicker(null);
+    setPicker(() => (id) => choose(slot, id));
+    return () => setPicker(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slot, step?.id, d.resolved, state.poisonTarget]);
+
+  const go = (dir) => {
+    let j = idx + dir;
+    while (j > 0 && j < steps.length - 1 && !steps[j].active) j += dir;
+    j = Math.max(0, Math.min(steps.length - 1, j));
+    dispatch({ type: "NIGHT_GOTO", step: j });
+  };
+
+  // Atajos de teclado: ← →
+  useEffect(() => {
+    const onKey = (e) => {
+      const t = e.target;
+      if (t.closest?.("input, select, textarea, dialog[open]")) return;
+      if (e.key === "ArrowRight") go(1);
+      if (e.key === "ArrowLeft") go(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  if (!step) return null;
+  const holders = (step.holders ?? []).map((id) => byId(state, id)).filter(Boolean);
+  const isLast = idx === steps.length - 1;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Línea de pasos */}
+      <div className="flex flex-wrap gap-1.5" role="list" aria-label="Orden de la noche">
+        {steps.map((s, i) => (
+          <button
+            key={s.id}
+            role="listitem"
+            type="button"
+            onClick={() => dispatch({ type: "NIGHT_GOTO", step: i })}
+            title={s.skipReason ?? s.title}
+            className={cn(
+              "flex cursor-pointer items-center gap-1 border-2 border-ink px-1.5 py-0.5 text-xs font-semibold",
+              i === idx ? "bg-lime text-on-bright shadow-brutal-sm" : i < idx ? "bg-paper-sunken" : "bg-paper-raised",
+              !s.active && "line-through opacity-45",
+            )}
+          >
+            <span aria-hidden>{s.icon}</span>
+            {s.title}
+            {i < idx && s.active && " ✓"}
+          </button>
+        ))}
+      </div>
+
+      <Card tone={step.active ? "paper" : "paper"} className={cn(!step.active && "opacity-70")}>
+        <CardHeader className="pb-2">
+          <div className="flex items-start justify-between gap-2">
+            <CardTitle as="h2" className="text-2xl">
+              <span aria-hidden>{step.icon}</span> {step.title}
+            </CardTitle>
+            <Badge tone="violet">
+              {idx + 1}/{steps.length}
+            </Badge>
+          </div>
+          {holders.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {holders.map((p) => (
+                <HolderTag key={p.id} p={p} stepRole={step.role} />
+              ))}
+            </div>
+          )}
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {!step.active ? (
+            <Alert tone="info" title="No se despierta">
+              {step.skipReason ?? "Este paso no aplica esta noche."} Fingí que lo despertás si querés disimular.
+            </Alert>
+          ) : (
+            <StepBody step={step} d={d} patch={patch} slot={slot} setSlot={setSlot} choose={choose} onShow={onShow} holders={holders} n={n} />
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="flex gap-2">
+        <Button variant="secondary" size="lg" onClick={() => go(-1)} disabled={idx === 0} aria-label="Paso anterior">
+          <ChevronLeft />
+        </Button>
+        {isLast ? (
+          <Button size="lg" className="flex-1" onClick={() => dispatch({ type: "START_DAY" })}>
+            <Sun /> Comenzar Día {n}
+          </Button>
+        ) : (
+          <Button size="lg" className="flex-1" onClick={() => go(1)}>
+            Siguiente <ChevronRight />
+          </Button>
+        )}
+      </div>
+      <p className="text-center text-xs text-ink-muted">Atajos: ← → · Tocá los asientos de la ronda para elegir jugadores.</p>
+    </div>
+  );
+}
+
+function HolderTag({ p, stepRole }) {
+  const drunkVersion = p.role === "borracho" && stepRole && p.drunkAs === stepRole;
+  return (
+    <span className={cn("inline-flex items-center gap-1 border-2 border-ink px-2 py-0.5 text-sm font-bold", p.alive ? "bg-paper-raised" : "bg-paper-sunken line-through")}>
+      {p.name}
+      {drunkVersion && <Badge tone="violet">🍺 BORRACHO</Badge>}
+      {p.poisoned && <Badge tone="lime">🧪 ENVENENADO</Badge>}
+      {!p.alive && "💀"}
+    </span>
+  );
+}
+
+function ImpairedNote({ players }) {
+  const bad = players.filter(isImpaired);
+  if (!bad.length) return null;
+  return (
+    <Alert tone="warning" title="Habilidad sin efecto">
+      {bad.map((p) => p.name).join(", ")} {bad.length > 1 ? "están" : "está"} {bad.some((p) => p.role === "borracho") ? "borracho/envenenado" : "envenenado"}: podés darle información falsa.
+    </Alert>
+  );
+}
+
+function RegistrationNote({ state, kinds = ["recluso", "espia"] }) {
+  const notes = [];
+  if (kinds.includes("recluso") && inPlay(state, "recluso")) notes.push("el Recluso puede registrarse como Minion/Demonio");
+  if (kinds.includes("espia") && inPlay(state, "espia")) notes.push("el Espía puede registrarse como Civil/Forastero");
+  if (!notes.length) return null;
+  return <p className="text-xs text-ink-muted">ℹ️ Recordá: {notes.join("; ")}.</p>;
+}
+
+function Instruction({ children }) {
+  return <p className="text-[15px] leading-snug font-medium">{children}</p>;
+}
+
+function ShowButton({ onShow, content, label = "Mostrar al jugador" }) {
+  return (
+    <Button variant="blue" onClick={() => onShow(content)}>
+      <Eye /> {label}
+    </Button>
+  );
+}
+
+function SlotPicker({ state, label, k, d, slot, setSlot, choose, filter }) {
+  const active = slot === k;
+  return (
+    <div className={cn("flex items-center gap-2 border-2 p-1.5", active ? "border-ink bg-lime-soft" : "border-transparent")}>
+      <button type="button" onClick={() => setSlot(k)} className="w-24 shrink-0 cursor-pointer text-left text-sm font-bold">
+        {label} {active && <span className="text-xs font-normal">(tocá la ronda)</span>}
+      </button>
+      <PlayerSelect state={state} label={label} value={d[k]} onChange={(v) => v && choose(k, v)} filter={filter} className="flex-1" />
+    </div>
+  );
+}
+
+function NumberDial({ value, onChange }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Button size="icon" variant="secondary" aria-label="Menos" onClick={() => onChange(Math.max(0, value - 1))}>
+        <Minus />
+      </Button>
+      <span className="min-w-16 text-center text-5xl font-black">{value}</span>
+      <Button size="icon" variant="secondary" aria-label="Más" onClick={() => onChange(value + 1)}>
+        <Plus />
+      </Button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function StepBody({ step, d, patch, slot, setSlot, choose, onShow, holders, n }) {
+  const { state, dispatch } = useStore();
+  const alive = holders.filter((p) => p.alive);
+  const sp = { state, d, slot, setSlot, choose };
+
+  switch (step.id) {
+    case "_dusk": {
+      const poisoned = state.players.filter((p) => p.poisoned);
+      return (
+        <>
+          <Instruction>Pedí a todos que cierren los ojos. Recorré la ronda en este orden y tocá a cada jugador para despertarlo.</Instruction>
+          <ul className="list-disc pl-5 text-sm">
+            <li>Vivos: {state.players.filter((p) => p.alive).length} de {state.players.length}</li>
+            {poisoned.length > 0 && <li>Envenenados ahora: {poisoned.map((p) => p.name).join(", ")}</li>}
+            {n === 1 && <li>1ª noche: no hay asesinatos.</li>}
+          </ul>
+        </>
+      );
+    }
+
+    case "_minions": {
+      const demon = state.players.find((p) => p.role === "diablillo");
+      const minions = holders;
+      const bluffs = (state.minionBluffs ?? []).filter(Boolean);
+      return (
+        <>
+          <Instruction>
+            Despertá a los Minions ({minions.map((p) => p.name).join(", ")}). Que se reconozcan y señalales al Demonio: <b>{demon?.name}</b>.
+          </Instruction>
+          {inPlay(state, "buchon") && (
+            <Alert tone="info" title="🗣️ Buchón en juego">
+              Informales 3 roles buenos que no están en juego: {bluffs.length ? bluffs.map(roleName).join(", ") : "(definilos en la preparación)"}.
+            </Alert>
+          )}
+          {state.players.length < 7 && <p className="text-xs text-ink-muted">ℹ️ Regla oficial: con 5-6 jugadores este paso suele omitirse. Decidís vos.</p>}
+          <ShowButton onShow={onShow} content={{ title: "Tu Demonio es", big: demon?.name, lines: inPlay(state, "buchon") && bluffs.length ? ["No están en juego:", ...bluffs.map(roleName)] : [] }} />
+        </>
+      );
+    }
+
+    case "_demon": {
+      const minions = state.players.filter((p) => teamOf(p) === "minion");
+      const bluffs = state.demonBluffs ?? [];
+      const setB = (i, v) => {
+        const a = [...bluffs];
+        a[i] = v;
+        dispatch({ type: "SET", key: "demonBluffs", value: a });
+      };
+      return (
+        <>
+          <Instruction>
+            Despertá al Demonio. Señalale a sus Minions: <b>{minions.map((p) => p.name).join(", ") || "—"}</b>. Mostrale 3 roles buenos que no están en juego.
+          </Instruction>
+          <div className="grid gap-2">
+            {[0, 1, 2].map((i) => (
+              <RoleSelect key={i} label={`Rol falso ${i + 1}`} value={bluffs[i]} onChange={(v) => setB(i, v)} roles={Object.keys(ROLES).filter((r) => ["civil", "forastero"].includes(ROLES[r].team) && !state.players.some((p) => p.role === r || p.drunkAs === r))} />
+            ))}
+          </div>
+          <ShowButton
+            onShow={onShow}
+            content={{ title: "Tus Minions", big: minions.map((p) => p.name).join(" · ") || "—", lines: ["No están en juego:", ...bluffs.filter(Boolean).map(roleName)] }}
+          />
+        </>
+      );
+    }
+
+    case "envenenador": {
+      return (
+        <>
+          <Instruction>Despertá al Envenenador. Que señale a un jugador para envenenar (esta noche y mañana).</Instruction>
+          <SlotPicker {...sp} label="Envenena a" k="target" />
+          {d.target && <Alert tone="success">🧪 {nameOf(state, d.target)} queda envenenado. El veneno anterior se quitó.</Alert>}
+          <ImpairedNote players={alive} />
+        </>
+      );
+    }
+
+    case "monje": {
+      const monkIds = holders.map((p) => p.id);
+      return (
+        <>
+          <Instruction>Despertá al Monje. Que señale a un jugador (no a sí mismo) para protegerlo del Demonio esta noche.</Instruction>
+          <SlotPicker {...sp} label="Protege a" k="target" filter={(p) => !monkIds.includes(p.id)} />
+          <ImpairedNote players={alive} />
+        </>
+      );
+    }
+
+    case "_newdemon": {
+      const p = byId(state, state.pendingNewDemon);
+      return (
+        <>
+          <Instruction>
+            Despertá a <b>{p?.name}</b> y mostrale la ficha: ahora es el <b>Diablillo</b>.
+          </Instruction>
+          <ShowButton onShow={onShow} content={{ title: "Ahora sos", big: "😈 Diablillo", lines: [] }} />
+        </>
+      );
+    }
+
+    case "diablillo":
+      return <ImpStep {...sp} d={d} patch={patch} holders={holders} onShow={onShow} n={n} />;
+
+    case "criador": {
+      const target = byId(state, d.target);
+      return (
+        <>
+          <Instruction>El Criador de Cuervos murió esta noche: despertalo. Que señale a un jugador y mostrale su rol.</Instruction>
+          <SlotPicker {...sp} label="Elige a" k="target" />
+          {target && (
+            <div className="flex items-center justify-between gap-2">
+              <span>
+                Rol real: <RoleChip roleId={target.role} />
+              </span>
+              <ShowButton onShow={onShow} content={{ title: target.name, big: `${ROLES[target.role].icon} ${roleName(target.role)}`, lines: [] }} label="Mostrar" />
+            </div>
+          )}
+          <RegistrationNote state={state} />
+          <ImpairedNote players={holders} />
+        </>
+      );
+    }
+
+    case "empatica": {
+      return (
+        <>
+          <Instruction>Despertá a la Empática. Mostrale con los dedos cuántos de sus vecinos vivos son malvados.</Instruction>
+          {alive.map((p) => {
+            const real = empathCount(state, p.id);
+            const value = d[`v_${p.id}`] ?? real;
+            const nb = aliveNeighbors(state, p.id);
+            return (
+              <div key={p.id} className="flex flex-col gap-2 border-2 border-ink bg-paper-sunken p-3">
+                <div className="text-sm">
+                  Vecinos vivos de {p.name}: <b>{nb.map((x) => `${x.name} (${roleName(x.role)})`).join(" y ")}</b> → real: <b>{real}</b>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <NumberDial value={value} onChange={(v) => patch({ [`v_${p.id}`]: v })} />
+                  <ShowButton onShow={onShow} content={{ title: "Vecinos malvados", big: String(value), lines: [] }} label="Mostrar" />
+                </div>
+              </div>
+            );
+          })}
+          <RegistrationNote state={state} />
+          <ImpairedNote players={alive} />
+        </>
+      );
+    }
+
+    case "adivina": {
+      const chosen = [d.p1, d.p2].filter(Boolean);
+      const real = chosen.length === 2 ? fortuneResult(state, chosen) : null;
+      const value = d.override ?? real;
+      return (
+        <>
+          <Instruction>Despertá a la Adivina. Que señale a 2 jugadores. Asentí (SÍ) si uno es el Demonio; negá (NO) si no.</Instruction>
+          <SlotPicker {...sp} label="Jugador A" k="p1" />
+          <SlotPicker {...sp} label="Jugador B" k="p2" />
+          {state.redHerring && <p className="text-xs text-ink-muted">🎯 Falso positivo: {nameOf(state, state.redHerring)}</p>}
+          {real !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-2">
+                <Button variant={value ? "pink" : "secondary"} onClick={() => patch({ override: true })}>
+                  SÍ
+                </Button>
+                <Button variant={!value ? "blue" : "secondary"} onClick={() => patch({ override: false })}>
+                  NO
+                </Button>
+                <span className="self-center text-sm">real: {real ? "SÍ" : "NO"}</span>
+              </div>
+              <ShowButton onShow={onShow} content={{ title: "¿Alguno es el Demonio?", big: value ? "SÍ 👍" : "NO 👎", lines: [] }} label="Mostrar" />
+            </div>
+          )}
+          <Button size="sm" variant="secondary" onClick={() => patch({ p1: null, p2: null, override: null })}>
+            Limpiar
+          </Button>
+          <RegistrationNote state={state} kinds={["recluso"]} />
+          <ImpairedNote players={alive} />
+        </>
+      );
+    }
+
+    case "sepulturero": {
+      const ex = byId(state, state.lastExecution?.id);
+      return (
+        <>
+          <Instruction>Despertá al Sepulturero. Mostrale la ficha del rol del jugador ejecutado hoy.</Instruction>
+          {ex && (
+            <div className="flex items-center justify-between gap-2">
+              <span>
+                {ex.name}: <RoleChip roleId={ex.role} />
+              </span>
+              <ShowButton onShow={onShow} content={{ title: `${ex.name} era`, big: `${ROLES[ex.role].icon} ${roleName(ex.role)}`, lines: [] }} label="Mostrar" />
+            </div>
+          )}
+          <RegistrationNote state={state} />
+          <ImpairedNote players={alive} />
+        </>
+      );
+    }
+
+    case "espia":
+      return (
+        <>
+          <Instruction>Despertá al Espía y dejalo mirar el grimorio (la ronda con todos los roles y estados) unos segundos.</Instruction>
+          <p className="text-sm text-ink-muted">Tip: cerrá este panel visualmente con el dedo, o mostrale la pantalla directamente.</p>
+        </>
+      );
+
+    case "chef": {
+      const real = chefPairs(state);
+      const value = d.value ?? real;
+      return (
+        <>
+          <Instruction>Despertá al Chef. Mostrale con los dedos cuántos pares de malvados están sentados juntos.</Instruction>
+          <div className="flex items-center justify-between gap-2">
+            <NumberDial value={value} onChange={(v) => patch({ value: v })} />
+            <ShowButton onShow={onShow} content={{ title: "Pares de malvados", big: String(value), lines: [] }} label="Mostrar" />
+          </div>
+          <p className="text-sm">Valor real: <b>{real}</b></p>
+          <RegistrationNote state={state} />
+          <ImpairedNote players={alive} />
+        </>
+      );
+    }
+
+    case "lavandera":
+    case "bibliotecario":
+    case "investigador": {
+      const team = PING_TEAM[step.id];
+      const receiver = alive[0];
+      const noneLib = step.id === "bibliotecario" && !state.players.some((p) => teamOf(p) === "forastero" && p.id !== receiver?.id) && !d.role;
+      const roles = Object.keys(ROLES).filter((r) => ROLES[r].team === team);
+      const suggest = () => {
+        const s = suggestPingInfo(state, team, receiver?.id);
+        if (s.none) patch({ p1: null, p2: null, role: null, none: true });
+        else patch({ ...s, none: false });
+      };
+      const label = { civil: "CIVIL", forastero: "FORASTERO", minion: "MINION" }[team];
+      return (
+        <>
+          <Instruction>
+            Despertá al {ROLES[step.id].name}. Señalale 2 jugadores y mostrale la ficha de un {label}: uno de los dos lo tiene.
+          </Instruction>
+          {noneLib && <Alert tone="info">No hay forasteros en juego: mostrale <b>0</b>.</Alert>}
+          <Button size="sm" variant="primary" onClick={suggest}>
+            <Sparkles /> Sugerir info {receiver && isImpaired(receiver) ? "(falsa, está borracho/envenenado)" : ""}
+          </Button>
+          <SlotPicker {...sp} label="Jugador A" k="p1" filter={(p) => p.id !== receiver?.id} />
+          <SlotPicker {...sp} label="Jugador B" k="p2" filter={(p) => p.id !== receiver?.id} />
+          <RoleSelect label="Rol a mostrar" roles={roles} value={d.role} onChange={(v) => patch({ role: v })} />
+          {(d.p1 || d.p2) && (
+            <p className="text-xs text-ink-muted">
+              Reales: {[d.p1, d.p2].filter(Boolean).map((id) => `${nameOf(state, id)} = ${roleName(byId(state, id)?.role)}`).join(" · ")}
+              {d.fake && " · (sugerencia falsa)"}
+            </p>
+          )}
+          <ShowButton
+            onShow={onShow}
+            content={
+              noneLib || d.none
+                ? { title: "Forasteros en juego", big: "0", lines: [] }
+                : { title: "Uno de ellos es", big: d.role ? `${ROLES[d.role].icon} ${roleName(d.role)}` : "—", lines: [[d.p1, d.p2].filter(Boolean).map((id) => nameOf(state, id)).join("  ·  ")] }
+            }
+          />
+          <RegistrationNote state={state} kinds={step.id === "investigador" ? ["recluso"] : step.id === "lavandera" || step.id === "bibliotecario" ? ["espia"] : []} />
+          <ImpairedNote players={alive} />
+        </>
+      );
+    }
+
+    case "_dawn": {
+      const dead = diedThisNight(state, n);
+      return (
+        <>
+          <Instruction>Pedí a todos que abran los ojos y anunciá quién murió.</Instruction>
+          {n === 1 ? (
+            <Alert tone="success">1ª noche: nadie muere.</Alert>
+          ) : dead.length ? (
+            <Alert tone="danger" title="Murieron esta noche">
+              {dead.map((p) => p.name).join(", ")}
+            </Alert>
+          ) : (
+            <Alert tone="success">Nadie murió esta noche.</Alert>
+          )}
+        </>
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+function ImpStep({ state, d, slot, setSlot, choose, patch, holders, onShow, n }) {
+  const { dispatch } = useStore();
+  const imp = holders.find((p) => p.alive) ?? holders[0];
+  const target = byId(state, d.target);
+  const [redirect, setRedirect] = useState(null);
+  const [newDemon, setNewDemon] = useState(null);
+
+  if (!imp) return null;
+
+  const monkData = state.nights[n]?.data?.monje;
+  const monk = state.players.find((p) => p.role === "monje" && p.alive);
+  let suggestion = null;
+  let canDie = true;
+  if (target) {
+    if (imp.poisoned) {
+      suggestion = "El Diablillo está envenenado: nadie muere.";
+      canDie = false;
+    } else if (target.id === imp.id) {
+      suggestion = "Se eligió a sí mismo: muere y un Minion vivo se convierte en Diablillo.";
+    } else if (!target.alive) {
+      suggestion = "Ese jugador ya está muerto.";
+      canDie = false;
+    } else if (monk && !isImpaired(monk) && monkData?.target === target.id) {
+      suggestion = `Protegido por el Monje (${monk.name}): no muere.`;
+      canDie = false;
+    } else if (target.role === "soldado" && !target.poisoned) {
+      suggestion = "Es el Soldado: no muere.";
+      canDie = false;
+    } else if (target.role === "alcalde" && !target.poisoned) {
+      suggestion = "Es el Alcalde: podés redirigir el ataque a otro jugador (él no se entera).";
+    } else {
+      suggestion = `${target.name} muere.`;
+    }
+  }
+
+  const resolve = (victimId, text) => {
+    if (victimId) dispatch({ type: "KILL", id: victimId, cause: "demonio" });
+    patch({ resolved: true, victim: victimId ?? null, text });
+  };
+
+  if (d.resolved) {
+    const newImp = d.newDemon ? byId(state, d.newDemon) : null;
+    return (
+      <>
+        <Alert tone={d.victim ? "danger" : "success"} title="Ataque resuelto">
+          {d.text}
+        </Alert>
+        {newImp && (
+          <>
+            <Instruction>
+              Despertá a <b>{newImp.name}</b> y mostrale que ahora es el Diablillo.
+            </Instruction>
+            <ShowButton onShow={onShow} content={{ title: "Ahora sos", big: "😈 Diablillo", lines: [] }} />
+          </>
+        )}
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            if (d.victim && !byId(state, d.victim)?.alive) dispatch({ type: "TOGGLE_ALIVE", id: d.victim });
+            patch({ resolved: false, victim: null, text: null, newDemon: null });
+          }}
+        >
+          <Undo2 /> Deshacer {d.newDemon ? "(revisá roles a mano)" : ""}
+        </Button>
+      </>
+    );
+  }
+
+  const minions = state.players.filter((p) => p.alive && teamOf(p) === "minion" && p.id !== imp.id);
+  const sortedMinions = [...minions].sort((a, b) => (b.role === "mujer") - (a.role === "mujer"));
+
+  return (
+    <>
+      <Instruction>Despertá al Diablillo ({imp.name}). Que señale a quién mata esta noche.</Instruction>
+      <SlotPicker state={state} d={d} slot={slot} setSlot={setSlot} choose={choose} label="Ataca a" k="target" />
+      {monkData?.target && <p className="text-xs text-ink-muted">🛡️ Monje protegió a {nameOf(state, monkData.target)}.</p>}
+      {suggestion && <Alert tone={canDie ? "warning" : "info"}>{suggestion}</Alert>}
+
+      {target && target.id === imp.id && !imp.poisoned ? (
+        <div className="flex flex-col gap-2 border-2 border-ink bg-pink-soft p-3">
+          <span className="text-sm font-bold">¿Qué Minion se convierte en Diablillo?</span>
+          <PlayerSelect state={state} label="Nuevo Diablillo" value={newDemon ?? sortedMinions[0]?.id} onChange={setNewDemon} filter={(p) => minions.includes(p)} />
+          <Button
+            variant="pink"
+            disabled={!minions.length}
+            onClick={() => {
+              const nd = newDemon ?? sortedMinions[0]?.id;
+              dispatch({ type: "STARPASS", impId: imp.id, newId: nd });
+              patch({ resolved: true, victim: imp.id, newDemon: nd, text: `${imp.name} se mató. ${nameOf(state, nd)} es el nuevo Diablillo.` });
+            }}
+          >
+            Confirmar pase del Diablillo
+          </Button>
+          {!minions.length && <span className="text-sm">No hay Minions vivos.</span>}
+        </div>
+      ) : (
+        target && (
+          <div className="flex flex-wrap gap-2">
+            {target.alive && (
+              <Button variant={canDie ? "pink" : "secondary"} onClick={() => resolve(target.id, `${target.name} muere.`)}>
+                💀 Muere {target.name}
+              </Button>
+            )}
+            <Button variant={!canDie ? "primary" : "secondary"} onClick={() => resolve(null, "Nadie muere esta noche.")}>
+              Nadie muere
+            </Button>
+          </div>
+        )
+      )}
+
+      {target?.role === "alcalde" && !target.poisoned && (
+        <div className="flex items-center gap-2">
+          <PlayerSelect state={state} label="Redirigir a" value={redirect} onChange={setRedirect} filter={(p) => p.alive && p.id !== target.id} placeholder="— redirigir a —" className="flex-1" />
+          <Button size="sm" disabled={!redirect} onClick={() => resolve(redirect, `Ataque al Alcalde redirigido: muere ${nameOf(state, redirect)}.`)}>
+            Redirigir
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}

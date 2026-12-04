@@ -1,0 +1,586 @@
+import { createContext, useContext, useEffect, useReducer, useRef } from "react";
+import { ROLES } from "../data/roles.js";
+import { byId, isImpaired, teamOf, alivePlayers, shuffle } from "./logic.js";
+
+// ---------------------------------------------------------------------------
+// Estado inicial
+// ---------------------------------------------------------------------------
+
+const STORAGE_KEY = "botc-moderador:v1";
+const SETTINGS_KEY = "botc-moderador:settings:v1";
+const SCHEMA = 1;
+
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+export const newPlayer = (name, id = uid()) => ({
+  id,
+  name,
+  role: null,
+  drunkAs: null,
+  formerRole: null,
+  alive: true,
+  deadVote: true,
+  poisoned: false,
+  notes: "",
+  death: null,
+});
+
+export function initialState(timerMinutes = 5) {
+  return {
+    phase: "seats", // seats → roles → game
+    setupStep: "bag", // bag → assign → extras
+    players: [],
+    bag: [],
+    drunkToken: null,
+    assignIndex: 0,
+    redHerring: null,
+    demonBluffs: [],
+    minionBluffs: [],
+    isNight: true,
+    night: 0,
+    day: 0,
+    nights: {},
+    lastExecution: null,
+    pendingNewDemon: null,
+    poisonTarget: null,
+    virginUsed: false,
+    slayerUsed: false,
+    winner: null,
+    alerts: [],
+    log: [],
+    timer: { minutes: timerMinutes, endsAt: null, remaining: timerMinutes * 60000, firedAt: null },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Helpers que mutan un borrador (el reducer clona el estado antes)
+// ---------------------------------------------------------------------------
+
+const stamp = (s) => (s.phase !== "game" ? "Prep" : s.isNight ? `N${s.night}` : `D${s.day}`);
+
+function log(s, text) {
+  s.log.push({ id: uid(), at: stamp(s), text });
+  if (s.log.length > 400) s.log.splice(0, s.log.length - 400);
+}
+
+function alert(s, tone, title, text, actions) {
+  s.alerts.push({ id: uid(), tone, title, text, actions });
+}
+
+const CAUSES = {
+  ejecucion: "ejecutado",
+  demonio: "asesinado por el Demonio",
+  cazador: "abatido por el Cazador",
+  virgen: "ejecutado por la Virgen",
+  starpass: "se mató a sí mismo (Diablillo)",
+  manual: "marcado como muerto",
+};
+
+function kill(s, id, cause = "manual") {
+  const p = byId(s, id);
+  if (!p || !p.alive) return;
+  const aliveBefore = alivePlayers(s).length;
+  p.alive = false;
+  p.deadVote = true;
+  p.death = { when: s.isNight ? "noche" : "dia", n: s.isNight ? s.night : s.day, cause };
+  log(s, `💀 ${p.name} (${ROLES[p.role]?.name ?? "sin rol"}) — ${CAUSES[cause] ?? cause}`);
+
+  if (cause === "ejecucion" || cause === "virgen") s.lastExecution = { id, day: s.day };
+
+  if (p.role === "envenenador" && s.poisonTarget) {
+    const t = byId(s, s.poisonTarget);
+    if (t) t.poisoned = false;
+    s.poisonTarget = null;
+    log(s, "🧪 El Envenenador murió: se termina el veneno.");
+  }
+
+  if (p.role === "diablillo" && cause !== "starpass") {
+    const sw = s.players.find((x) => x.alive && x.role === "mujer");
+    if (sw && aliveBefore >= 5) {
+      if (sw.poisoned) {
+        alert(s, "warning", "Mujer Escarlata envenenada", `${sw.name} está envenenada: NO se convierte en Demonio.`);
+      } else {
+        sw.formerRole = "mujer";
+        sw.role = "diablillo";
+        if (!s.isNight) s.pendingNewDemon = sw.id;
+        log(s, `💋 ${sw.name} (Mujer Escarlata) es el nuevo Diablillo.`);
+        alert(
+          s,
+          "info",
+          "La Mujer Escarlata es el nuevo Demonio",
+          `${sw.name} se convierte en Diablillo y la partida continúa. ` +
+            (s.isNight ? "Despertala ahora y mostrale que es el Diablillo." : "Se le avisará esta noche."),
+        );
+      }
+    }
+  }
+
+  if (p.role === "santo" && (cause === "ejecucion" || cause === "virgen")) {
+    if (isImpaired(p)) {
+      alert(s, "warning", "Santo ejecutado… pero envenenado", `${p.name} estaba envenenado: no pasa nada.`);
+    } else {
+      s.winner = { team: "mal", reason: `El Santo (${p.name}) fue ejecutado.` };
+      alert(s, "danger", "¡Gana el Mal!", `El Santo (${p.name}) fue ejecutado.`);
+    }
+  }
+
+  if (p.role === "torpe") {
+    alert(
+      s,
+      "warning",
+      "Murió el Torpe",
+      `${p.name} debe anunciar su rol y elegir un jugador vivo.` +
+        (isImpaired(p) ? " ⚠ Está envenenado: su habilidad no funciona." : ""),
+      [
+        { label: "Eligió a un malvado → gana el Mal", variant: "pink", action: { type: "SET_WINNER", winner: { team: "mal", reason: `El Torpe (${p.name}) eligió a un malvado.` } } },
+        { label: "Eligió a un bueno", variant: "secondary" },
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reducer
+// ---------------------------------------------------------------------------
+
+function reducer(state, action) {
+  if (action.type === "HYDRATE") return action.state;
+  const s = structuredClone(state);
+
+  switch (action.type) {
+    // ----- Ronda -----
+    case "ADD_PLAYERS": {
+      for (const name of action.names) {
+        const n = name.trim();
+        if (n) s.players.push(newPlayer(n));
+      }
+      return s;
+    }
+    case "REMOVE_PLAYER":
+      s.players = s.players.filter((p) => p.id !== action.id);
+      return s;
+    case "RENAME": {
+      const p = byId(s, action.id);
+      if (p) p.name = action.name;
+      return s;
+    }
+    case "MOVE_PLAYER": {
+      const from = s.players.findIndex((p) => p.id === action.fromId);
+      const to = s.players.findIndex((p) => p.id === action.toId);
+      if (from < 0 || to < 0 || from === to) return state;
+      if (action.mode === "insert") {
+        const [p] = s.players.splice(from, 1);
+        s.players.splice(to, 0, p);
+      } else {
+        [s.players[from], s.players[to]] = [s.players[to], s.players[from]];
+      }
+      return s;
+    }
+    case "ROTATE_SEATS": {
+      if (s.players.length) s.players.unshift(s.players.pop());
+      return s;
+    }
+
+    // ----- Setup genérico -----
+    case "SET":
+      s[action.key] = action.value;
+      return s;
+
+    case "BAG_TOGGLE": {
+      const i = s.bag.indexOf(action.roleId);
+      if (i >= 0) {
+        s.bag.splice(i, 1);
+        if (action.roleId === "borracho") s.drunkToken = null;
+      } else s.bag.push(action.roleId);
+      return s;
+    }
+
+    case "ASSIGN": {
+      for (const p of s.players) {
+        if (p.role === action.roleId) {
+          p.role = null;
+          p.drunkAs = null;
+        }
+      }
+      const p = byId(s, action.playerId);
+      p.role = action.roleId;
+      p.drunkAs = action.roleId === "borracho" ? s.drunkToken : null;
+      const idx = s.players.findIndex((x) => x.id === action.playerId);
+      const n = s.players.length;
+      let next = idx;
+      for (let k = 1; k <= n; k++) {
+        const j = (idx + k) % n;
+        if (!s.players[j].role) {
+          next = j;
+          break;
+        }
+      }
+      s.assignIndex = next;
+      return s;
+    }
+    case "UNASSIGN": {
+      const p = byId(s, action.playerId);
+      if (p) {
+        p.role = null;
+        p.drunkAs = null;
+      }
+      return s;
+    }
+    case "AUTO_ASSIGN": {
+      const used = new Set(s.players.map((p) => p.role).filter(Boolean));
+      const left = shuffle(s.bag.filter((r) => !used.has(r)));
+      for (const p of s.players) {
+        if (!p.role && left.length) {
+          p.role = left.pop();
+          p.drunkAs = p.role === "borracho" ? s.drunkToken : null;
+        }
+      }
+      return s;
+    }
+
+    case "START_GAME": {
+      s.phase = "game";
+      s.isNight = true;
+      s.night = 1;
+      s.day = 0;
+      s.nights = { 1: { step: 0, data: {} } };
+      s.log = [];
+      log(s, `🎲 Comienza la partida con ${s.players.length} jugadores.`);
+      return s;
+    }
+
+    // ----- Noche -----
+    case "NIGHT_GOTO":
+      s.nights[s.night] ??= { step: 0, data: {} };
+      s.nights[s.night].step = action.step;
+      return s;
+    case "NIGHT_DATA": {
+      s.nights[s.night] ??= { step: 0, data: {} };
+      const d = s.nights[s.night].data;
+      d[action.stepId] = { ...(d[action.stepId] ?? {}), ...action.patch };
+      return s;
+    }
+    case "POISON": {
+      if (s.poisonTarget && s.poisonTarget !== action.targetId) {
+        const prev = byId(s, s.poisonTarget);
+        if (prev) prev.poisoned = false;
+      }
+      s.poisonTarget = action.targetId ?? null;
+      const t = byId(s, action.targetId);
+      if (t) {
+        t.poisoned = true;
+        log(s, `🧪 ${t.name} fue envenenado.`);
+      }
+      return s;
+    }
+    case "KILL":
+      kill(s, action.id, action.cause);
+      return s;
+    case "STARPASS": {
+      kill(s, action.impId, "starpass");
+      const np = byId(s, action.newId);
+      if (np) {
+        np.formerRole = np.role;
+        np.role = "diablillo";
+        log(s, `😈 ${np.name} (${ROLES[np.formerRole]?.name}) es el nuevo Diablillo.`);
+      }
+      return s;
+    }
+    case "START_DAY": {
+      s.isNight = false;
+      s.day = s.night;
+      s.pendingNewDemon = null;
+      s.timer = { ...s.timer, endsAt: null, remaining: s.timer.minutes * 60000, firedAt: null };
+      log(s, `☀️ Amanece: Día ${s.day}.`);
+      return s;
+    }
+    case "START_NIGHT": {
+      const alive = alivePlayers(s);
+      const mayor = alive.find((p) => p.role === "alcalde");
+      const executedToday = s.lastExecution?.day === s.day;
+      if (!s.winner && alive.length === 3 && mayor && !executedToday) {
+        if (isImpaired(mayor)) {
+          alert(s, "warning", "Alcalde envenenado", "Quedan 3 vivos sin ejecución, pero el Alcalde está envenenado/borracho: no gana.");
+        } else {
+          s.winner = { team: "bien", reason: `Quedaron 3 vivos sin ejecución y el Alcalde (${mayor.name}) sigue vivo.` };
+          alert(s, "success", "¡Gana el Bien! (Alcalde)", s.winner.reason);
+          return s;
+        }
+      }
+      s.isNight = true;
+      s.night = s.day + 1;
+      s.nights[s.night] ??= { step: 0, data: {} };
+      s.timer = { ...s.timer, endsAt: null, remaining: s.timer.minutes * 60000, firedAt: null };
+      log(s, `🌙 Cae la noche ${s.night}.`);
+      return s;
+    }
+    case "RESUME_NIGHT":
+      s.isNight = true;
+      return s;
+
+    // ----- Día: ejecución (nominaciones y votos se hacen fuera de la app) -----
+    case "EXECUTE":
+      kill(s, action.id, "ejecucion");
+      return s;
+    case "UNDO_EXECUTION": {
+      const ex = s.lastExecution;
+      if (!ex || ex.day !== s.day) return state;
+      const p = byId(s, ex.id);
+      if (p && !p.alive) {
+        p.alive = true;
+        p.death = null;
+        p.deadVote = true;
+      }
+      // Revertir la conversión de la Mujer Escarlata provocada por esta ejecución.
+      const sw = byId(s, s.pendingNewDemon);
+      if (p?.role === "diablillo" && sw?.formerRole === "mujer") {
+        sw.role = "mujer";
+        sw.formerRole = null;
+        s.pendingNewDemon = null;
+      }
+      if (s.winner?.reason?.includes(p?.name)) s.winner = null;
+      s.lastExecution = null;
+      log(s, `↩️ Se deshizo la ejecución de ${p?.name}.`);
+      return s;
+    }
+    case "VIRGIN_NOMINATED": {
+      const nominator = byId(s, action.nominator);
+      const virgin = s.players.find((p) => p.role === "virgen");
+      if (!nominator || !virgin || s.virginUsed) return state;
+      s.virginUsed = true;
+      log(s, `🕊️ ${nominator.name} nominó a la Virgen (${virgin.name}).`);
+      if (isImpaired(virgin)) {
+        alert(s, "info", "Virgen envenenada", "Su habilidad no funciona: la nominación sigue normalmente.");
+      } else if (teamOf(nominator) === "civil") {
+        alert(s, "danger", "¡La Virgen!", `${nominator.name} es CIVIL: es ejecutado inmediatamente y termina el día.`);
+        kill(s, nominator.id, "virgen");
+      } else if (nominator.role === "espia") {
+        alert(s, "warning", "Virgen nominada por el Espía", `${nominator.name} es Espía: podría registrarse como Civil. Vos decidís.`, [
+          { label: "Registra como civil: ejecutar", variant: "pink", action: { type: "VIRGIN_EXECUTE", id: nominator.id } },
+          { label: "No pasa nada", variant: "secondary" },
+        ]);
+      } else {
+        alert(s, "info", "Virgen nominada", `${nominator.name} no es Civil: no pasa nada, sigue la votación. (La habilidad ya se usó.)`);
+      }
+      return s;
+    }
+    case "VIRGIN_EXECUTE":
+      kill(s, action.id, "virgen");
+      return s;
+    case "SLAYER": {
+      const slayer = byId(s, action.slayerId);
+      const target = byId(s, action.targetId);
+      s.slayerUsed = true;
+      log(s, `🏹 ${slayer.name} dispara a ${target.name}.`);
+      if (isImpaired(slayer)) {
+        alert(s, "info", "Cazador", `${slayer.name} está ${slayer.role === "borracho" ? "borracho" : "envenenado"}: no pasa nada.`);
+      } else if (target.role === "diablillo") {
+        alert(s, "success", "¡Le dio al Demonio!", `${target.name} era el Diablillo y muere.`);
+        kill(s, target.id, "cazador");
+      } else if (target.role === "recluso") {
+        alert(s, "warning", "Disparo al Recluso", `${target.name} es el Recluso: podría registrarse como Demonio.`, [
+          { label: "Registra como Demonio: muere", variant: "pink", action: { type: "KILL", id: target.id, cause: "cazador" } },
+          { label: "No pasa nada", variant: "secondary" },
+        ]);
+      } else {
+        alert(s, "info", "Cazador", `${target.name} no es el Demonio: no pasa nada.`);
+      }
+      return s;
+    }
+
+    // ----- Edición de jugadores -----
+    case "TOGGLE_ALIVE": {
+      const p = byId(s, action.id);
+      if (!p) return state;
+      if (p.alive) kill(s, p.id, "manual");
+      else {
+        p.alive = true;
+        p.death = null;
+        p.deadVote = true;
+        log(s, `↩️ ${p.name} vuelve a estar vivo.`);
+      }
+      return s;
+    }
+    case "TOGGLE_POISON": {
+      const p = byId(s, action.id);
+      p.poisoned = !p.poisoned;
+      if (!p.poisoned && s.poisonTarget === p.id) s.poisonTarget = null;
+      return s;
+    }
+    case "TOGGLE_DEAD_VOTE": {
+      const p = byId(s, action.id);
+      p.deadVote = !p.deadVote;
+      if (!p.alive) log(s, p.deadVote ? `↩️ ${p.name} recupera su voto de muerto.` : `🗳️ ${p.name} usó su voto de muerto.`);
+      return s;
+    }
+    case "SET_NOTE": {
+      const p = byId(s, action.id);
+      p.notes = action.notes;
+      return s;
+    }
+    case "CHANGE_ROLE": {
+      const p = byId(s, action.id);
+      p.role = action.roleId;
+      p.drunkAs = action.roleId === "borracho" ? action.drunkAs ?? p.drunkAs : null;
+      return s;
+    }
+    case "SET_DRUNK_AS": {
+      const p = byId(s, action.id);
+      p.drunkAs = action.roleId;
+      return s;
+    }
+
+    // ----- Otros -----
+    case "SET_WINNER":
+      s.winner = action.winner;
+      if (action.winner) log(s, `🏁 Gana el ${action.winner.team === "bien" ? "Bien" : "Mal"}: ${action.winner.reason}`);
+      return s;
+    case "DISMISS_ALERT":
+      s.alerts = s.alerts.filter((a) => a.id !== action.id);
+      return s;
+    case "LOG":
+      log(s, action.text);
+      return s;
+
+    // ----- Timer -----
+    case "TIMER_SET": {
+      const m = Math.max(0.5, Math.min(120, Number(action.minutes) || 1));
+      s.timer = { minutes: m, endsAt: null, remaining: m * 60000, firedAt: null };
+      return s;
+    }
+    case "TIMER_START":
+      if (s.timer.endsAt) return state;
+      s.timer.endsAt = Date.now() + (s.timer.remaining > 0 ? s.timer.remaining : s.timer.minutes * 60000);
+      s.timer.firedAt = null;
+      return s;
+    case "TIMER_PAUSE":
+      if (!s.timer.endsAt) return state;
+      s.timer.remaining = Math.max(0, s.timer.endsAt - Date.now());
+      s.timer.endsAt = null;
+      return s;
+    case "TIMER_RESET":
+      s.timer = { ...s.timer, endsAt: null, remaining: s.timer.minutes * 60000, firedAt: null };
+      return s;
+    case "TIMER_ADD":
+      if (s.timer.endsAt) s.timer.endsAt = Math.max(Date.now(), s.timer.endsAt) + action.ms;
+      else s.timer.remaining = Math.max(0, s.timer.remaining) + action.ms;
+      s.timer.firedAt = null;
+      return s;
+    case "TIMER_FIRED":
+      s.timer.firedAt = action.at;
+      s.timer.endsAt = null;
+      s.timer.remaining = 0;
+      return s;
+
+    case "NEW_GAME": {
+      const fresh = initialState(s.timer.minutes);
+      if (action.keepPlayers && s.players.length) {
+        fresh.players = s.players.map((p) => newPlayer(p.name, p.id));
+        fresh.phase = "roles";
+      }
+      return fresh;
+    }
+    default:
+      console.warn("Acción desconocida", action);
+      return state;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Persistencia: localStorage con esquema versionado, escritura inmediata,
+// flush en pagehide, recuperación ante datos corruptos y sincronía entre pestañas.
+// ---------------------------------------------------------------------------
+
+function loadState() {
+  let raw;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const env = JSON.parse(raw);
+    if (env?.schema !== SCHEMA || typeof env.state !== "object") throw new Error("schema");
+    // Se completan campos faltantes con los valores por defecto.
+    const base = initialState(env.state.timer?.minutes ?? 5);
+    return { ...base, ...env.state, timer: { ...base.timer, ...env.state.timer } };
+  } catch (e) {
+    try {
+      localStorage.setItem(`${STORAGE_KEY}:corrupt:${Date.now()}`, raw);
+    } catch {
+      /* sin espacio */
+    }
+    console.error("No se pudo leer la partida guardada; se empieza de cero.", e);
+    return null;
+  }
+}
+
+function saveState(state) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ schema: SCHEMA, savedAt: Date.now(), state }));
+    return true;
+  } catch (e) {
+    console.error("No se pudo guardar la partida", e);
+    return false;
+  }
+}
+
+export function loadSettings() {
+  try {
+    return { dark: false, moveMode: "swap", ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") };
+  } catch {
+    return { dark: false, moveMode: "swap" };
+  }
+}
+export function saveSettings(settings) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    /* noop */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Contexto
+// ---------------------------------------------------------------------------
+
+const StoreContext = createContext(null);
+
+export function StoreProvider({ children }) {
+  const [state, dispatch] = useReducer(reducer, undefined, () => loadState() ?? initialState());
+  const latest = useRef(state);
+  // Último estado que ya está en localStorage (leído o escrito): evita reescrituras
+  // innecesarias y que una pestaña pise datos más nuevos de otra.
+  const persisted = useRef(state);
+
+  useEffect(() => {
+    latest.current = state;
+    if (state === persisted.current) return;
+    if (saveState(state)) persisted.current = state;
+  }, [state]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (latest.current !== persisted.current && saveState(latest.current)) persisted.current = latest.current;
+    };
+    const onStorage = (e) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return;
+      const next = loadState();
+      if (next) {
+        persisted.current = next;
+        dispatch({ type: "HYDRATE", state: next });
+      }
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  return <StoreContext.Provider value={{ state, dispatch }}>{children}</StoreContext.Provider>;
+}
+
+export const useStore = () => useContext(StoreContext);

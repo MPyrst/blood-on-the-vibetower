@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#1c1d24"/>
+  <rect x="96" y="40" width="320" height="432" fill="#f2f0e6" stroke="#1c1d24" stroke-width="0"/>
+  <path d="M96 40 L256 0 L416 40 Z" fill="#ff6fa8"/>
+  <rect x="96" y="40" width="320" height="432" fill="none" stroke="#f2f0e6" stroke-width="0"/>
+  <circle cx="256" cy="200" r="118" fill="#c6f24e" stroke="#1c1d24" stroke-width="18"/>
+  <g stroke="#1c1d24" stroke-width="14" stroke-linecap="round">
+    <line x1="256" y1="100" x2="256" y2="124"/>
+    <line x1="256" y1="276" x2="256" y2="300"/>
+    <line x1="156" y1="200" x2="180" y2="200"/>
+    <line x1="332" y1="200" x2="356" y2="200"/>
+  </g>
+  <g stroke="#1c1d24" stroke-linecap="round">
+    <line x1="256" y1="200" x2="256" y2="132" stroke-width="18"/>
+    <line x1="256" y1="200" x2="306" y2="232" stroke-width="18"/>
+  </g>
+  <circle cx="256" cy="200" r="14" fill="#1c1d24"/>
+  <rect x="200" y="360" width="112" height="112" fill="#1c1d24"/>
+  <path d="M200 472 V400 a56 56 0 0 1 112 0 V472 Z" fill="#ff6fa8"/>
+</svg>
