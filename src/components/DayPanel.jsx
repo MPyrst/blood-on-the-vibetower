@@ -17,14 +17,13 @@ export function dayDecorations(state, exec) {
 
 /**
  * Panel del día. La nominación y la votación se hacen en la mesa, sin la app:
- * acá solo se registra la ejecución, los votos de muertos y las habilidades de día.
+ * acá solo se registra la ejecución y las habilidades de día.
  */
-export default function DayPanel({ setPicker, ticker, exec, setExec }) {
+export default function DayPanel({ setPicker, ticker, exec, setExec, onEnterTimerFullscreen }) {
   const { state, dispatch } = useStore();
   const alive = alivePlayers(state);
-  const need = votesNeeded(state);
   const dead = state.players.filter((p) => !p.alive);
-  const deadWithVote = dead.filter((p) => p.deadVote);
+  const need = votesNeeded(state);
   const executedToday = state.lastExecution?.day === state.day ? byId(state, state.lastExecution.id) : null;
   const execEffect = state.lastExecution?.effect ?? "kill";
   const bmr = scriptOf(state) === "bmr";
@@ -47,24 +46,13 @@ export default function DayPanel({ setPicker, ticker, exec, setExec }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-3 gap-2 text-center">
+      <div className="grid w-full grid-cols-2 gap-2 text-center">
         <Stat label="Vivos" value={`${alive.length}/${state.players.length}`} />
         <Stat label="Votos para ejecutar" value={need} />
-        <Stat label="Muertos con voto" value={deadWithVote.length} />
       </div>
 
       {/* Ejecución */}
       <Card tone={executedToday ? "pink" : "paper"}>
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2">
-            <Gavel className="size-5" /> Ejecución · Día {state.day}
-          </CardTitle>
-          {!executedToday && (
-            <CardDescription>
-              La nominación y la votación se hacen en la mesa. Hacen falta <b>{need}</b> votos o más, y un empate no ejecuta a nadie.
-            </CardDescription>
-          )}
-        </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {executedToday ? (
             <>
@@ -73,7 +61,6 @@ export default function DayPanel({ setPicker, ticker, exec, setExec }) {
                 <span className="font-normal">({roleName(executedToday.role)})</span>
               </p>
               {executionOutcomeText(execEffect) && <Alert tone="info">{executionOutcomeText(execEffect)}</Alert>}
-              <p className="text-sm">Solo hay 1 ejecución por día.{!bmr && " Esta noche se despierta el Sepulturero, si está en juego."}</p>
               <Button size="sm" variant="secondary" onClick={() => dispatch({ type: "UNDO_EXECUTION" })}>
                 <Undo2 /> Deshacer ejecución
               </Button>
@@ -84,9 +71,9 @@ export default function DayPanel({ setPicker, ticker, exec, setExec }) {
             </Button>
           ) : (
             <>
-              <p className="text-sm font-semibold">Tocá en la ronda o acá a quién ejecutan:</p>
+              <p className="text-sm font-semibold">Tocá en la ronda (o acá) a quién ejecutar:</p>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {state.players.map((p, i) =>
+                {state.players.map((p) =>
                   p.alive || exec.showDead ? (
                     <button
                       key={p.id}
@@ -98,7 +85,7 @@ export default function DayPanel({ setPicker, ticker, exec, setExec }) {
                         !p.alive && "opacity-60",
                       )}
                     >
-                      <span className="text-ink-muted">{i + 1}.</span> {p.name}
+                      {p.name}
                       {!p.alive && (p.fakeDead ? " 🧟" : " 💀")}
                     </button>
                   ) : null,
@@ -141,39 +128,9 @@ export default function DayPanel({ setPicker, ticker, exec, setExec }) {
           )}
         </CardContent>
       </Card>
-
-      <TimerCard ticker={ticker} />
-
-      {/* Votos de muertos */}
-      {dead.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle>🗳️ Votos de muertos</CardTitle>
-            <CardDescription>Cada muerto tiene 1 solo voto en el resto de la partida. Tocá a los que votaron para marcarlo.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-1.5">
-            {dead.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                aria-pressed={!p.deadVote}
-                onClick={() => dispatch({ type: "TOGGLE_DEAD_VOTE", id: p.id })}
-                title={p.deadVote ? "Tiene su voto: tocar si votó" : "Ya votó: tocar para devolverle el voto"}
-                className={cn(
-                  "cursor-pointer border-2 border-ink px-2 py-1.5 text-sm font-semibold",
-                  p.deadVote ? "bg-lime text-on-bright shadow-brutal-sm" : "bg-paper-sunken text-ink-muted line-through",
-                )}
-              >
-                {p.deadVote ? "🗳️" : "🚫"} {p.name}
-              </button>
-            ))}
-          </CardContent>
-        </Card>
-      )}
+      <TimerCard ticker={ticker} onEnterFullscreen={onEnterTimerFullscreen} />
 
       {bmr && <BmrDayCards />}
-      <VirginCard />
-      <SlayerCard />
 
       <div className="flex gap-2">
         <Button variant="secondary" onClick={() => dispatch({ type: "RESUME_NIGHT" })} title="Volver a la noche anterior">
@@ -189,9 +146,9 @@ export default function DayPanel({ setPicker, ticker, exec, setExec }) {
 
 function Stat({ label, value }) {
   return (
-    <div className="border-2 border-ink bg-paper-raised px-1 py-2 shadow-brutal-sm">
-      <div className="text-2xl font-black">{value}</div>
-      <div className="text-[11px] leading-tight font-semibold text-ink-muted uppercase">{label}</div>
+    <div className="flex flex-col items-center justify-center text-center border border-ink bg-[#39205F] text-white px-1 py-2 shadow-brutal-sm">
+      <div className="text-3xl font-black">{value}</div>
+      <div className="text-sm leading-tight font-semibold text-white/80 uppercase">{label}</div>
     </div>
   );
 }
@@ -206,7 +163,6 @@ function VirginCard() {
     <Card tone="blue">
       <CardHeader className="pb-2">
         <CardTitle>🕊️ Virgen ({virgin.name})</CardTitle>
-        <CardDescription>Si la nominan por primera vez, indicá quién la nominó: si es Civil, muere ejecutado al instante.</CardDescription>
       </CardHeader>
       <CardContent className="flex gap-2">
         <PlayerSelect

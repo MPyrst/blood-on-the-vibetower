@@ -22,6 +22,7 @@ import { deathCheck, exorcistBlocks } from "./bmr.js";
 const STORAGE_KEY = "botc-moderador:v1";
 const SETTINGS_KEY = "botc-moderador:settings:v1";
 const SCHEMA = 1;
+const DEFAULT_TIMER_MINUTES = 5;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
@@ -32,7 +33,6 @@ export const newPlayer = (name, id = uid()) => ({
   drunkAs: null,
   formerRole: null,
   alive: true,
-  deadVote: true,
   poisoned: false,
   notes: "",
   death: null,
@@ -43,16 +43,17 @@ export const newPlayer = (name, id = uid()) => ({
   fakeDead: false, // Zombuul: cuenta como muerto pero está vivo
 });
 
-export function initialState(timerMinutes = 5) {
+export function initialState(timerMinutes = DEFAULT_TIMER_MINUTES) {
   return {
     script: DEFAULT_SCRIPT, // "tb" | "bmr"
     phase: "seats", // seats → roles → game
-    setupStep: "bag", // bag → assign → extras
+    setupStep: "bag", // bag → extras → assign
     players: [],
     bag: [],
     drunkToken: null,
     assignIndex: 0,
-    redHerring: null,
+    redHerring: null, // preparación: rol elegido como falso positivo de la Adivina
+    redHerringPlayer: null, // partida: jugador que es el falso positivo
     demonBluffs: [],
     minionBluffs: [],
     isNight: true,
@@ -62,11 +63,13 @@ export function initialState(timerMinutes = 5) {
     lastExecution: null,
     pendingNewDemon: null,
     poisonTarget: null,
+    poisonerId: null,
     virginUsed: false,
     slayerUsed: false,
     winner: null,
     // BMR
-    grandchild: null,
+    grandchildRole: null, // preparación: rol del nieto de la Abuela
+    grandchild: null, // partida: jugador que es el nieto
     pukkaTarget: null,
     poCharged: false,
     minstrel: null, // { until, by }
@@ -120,18 +123,12 @@ function kill(s, id, cause = "manual") {
   const wasFake = p.fakeDead;
   p.alive = false;
   p.fakeDead = false;
-  if (!wasFake) p.deadVote = true;
   p.death = deathStamp(s, cause);
   log(s, `💀 ${p.name} (${ROLES[p.role]?.name ?? "sin rol"}) — ${CAUSES[cause] ?? cause}${wasFake ? " (esta vez muere de verdad)" : ""}`);
 
   if (cause === "ejecucion" || cause === "virgen") s.lastExecution = { id, day: s.day };
 
-  if (p.role === "envenenador" && s.poisonTarget) {
-    const t = byId(s, s.poisonTarget);
-    if (t) t.poisoned = false;
-    s.poisonTarget = null;
-    log(s, "🧪 El Envenenador murió: se termina el veneno.");
-  }
+  clearRoleEffects(s, p);
 
   if (p.role === "diablillo" && cause !== "starpass") {
     const sw = s.players.find((x) => x.alive && x.role === "mujer");
@@ -163,33 +160,11 @@ function kill(s, id, cause = "manual") {
     }
   }
 
-  if (p.role === "torpe") {
-    alert(
-      s,
-      "warning",
-      "Murió el Torpe",
-      `${p.name} debe anunciar su rol y elegir un jugador vivo.` +
-        (isImpaired(p, s) ? " ⚠ Está envenenado: su habilidad no funciona." : ""),
-      [
-        { label: "Eligió a un malvado → gana el Mal", variant: "pink", action: { type: "SET_WINNER", winner: { team: "mal", reason: `El Torpe (${p.name}) eligió a un malvado.` } } },
-        { label: "Eligió a un bueno", variant: "secondary" },
-      ],
-    );
-  }
-
   afterDeathBmr(s, p, cause);
 }
 
 /** Efectos de BMR que se disparan cuando alguien muere. */
 function afterDeathBmr(s, p, cause) {
-  // El Pukka muerto deja de envenenar.
-  if (p.role === "pukka" && s.pukkaTarget) {
-    const t = byId(s, s.pukkaTarget);
-    if (t) t.poisoned = false;
-    s.pukkaTarget = null;
-    log(s, "🐍 El Pukka murió: se termina su veneno.");
-  }
-
   // Abuela: si el Demonio mata a su nieto, ella también muere.
   if (cause === "demonio" && s.grandchild === p.id) {
     for (const gm of holdersOf(s, "grandmother").filter((x) => x.alive)) {
@@ -264,7 +239,6 @@ function applyDeath(s, id, cause, effect) {
     p.alive = false;
     p.fakeDead = true;
     p.spent = true;
-    p.deadVote = true;
     p.death = deathStamp(s, cause, { fake: true });
     log(s, `🧟 ${p.name} (Zombuul) "muere": sigue vivo pero cuenta como muerto.`);
   } else {
@@ -278,7 +252,6 @@ function revive(s, id, text) {
   p.alive = true;
   p.fakeDead = false;
   p.death = null;
-  p.deadVote = true;
   p.spent = false; // recupera su habilidad, incluso las de 1 vez por partida
   if (text) log(s, text);
 }
@@ -304,6 +277,46 @@ function believedToken(s, roleId) {
   if (roleId === "borracho") return s.drunkToken;
   if (roleId === "lunatic") return s.bag.find((r) => ROLES[r]?.team === "demonio") ?? demonsOf(s)[0]?.role ?? null;
   return null;
+}
+
+/** Efectos que duran mientras el rol actúa y se terminan si muere o deja de tener ese rol. */
+function clearRoleEffects(s, p) {
+  if (!p) return;
+
+  const clearEffects = {
+    envenenador: () => {
+      // Solo el Envenenador que envenenó (en partidas guardadas antes de poisonerId no se sabe quién fue).
+      if (!s.poisonTarget || (s.poisonerId && s.poisonerId !== p.id)) return;
+
+      const t = byId(s, s.poisonTarget);
+      if (t) t.poisoned = false;
+
+      s.poisonTarget = null;
+      s.poisonerId = null;
+      log(s, "🧪 El Envenenador dejó de tener su efecto: se termina el veneno.");
+    },
+
+    monje: () => {
+      // Su protección dura la noche en curso; de día ya no hay nada que terminar.
+      const monkData = s.isNight ? s.nights?.[s.night]?.data?.monje : null;
+      if (!monkData?.target) return;
+
+      monkData.target = null;
+      log(s, "✝️ El Monje dejó de tener su efecto: se termina la protección.");
+    },
+
+    pukka: () => {
+      if (!s.pukkaTarget) return;
+
+      const t = byId(s, s.pukkaTarget);
+      if (t) t.poisoned = false;
+
+      s.pukkaTarget = null;
+      log(s, "🐍 El Pukka dejó de tener su efecto: se termina su veneno.");
+    },
+  };
+
+  clearEffects[p.role]?.();
 }
 
 // ---------------------------------------------------------------------------
@@ -344,7 +357,7 @@ function reducer(state, action) {
       return s;
     }
     case "ROTATE_SEATS": {
-      if (s.players.length) s.players.push(s.players.shift());
+      if (s.players.length) s.players.unshift(s.players.pop());
       return s;
     }
 
@@ -359,6 +372,8 @@ function reducer(state, action) {
       s.bag = [];
       s.drunkToken = null;
       s.redHerring = null;
+      s.redHerringPlayer = null;
+      s.grandchildRole = null;
       s.grandchild = null;
       s.demonBluffs = [];
       s.minionBluffs = [];
@@ -430,6 +445,12 @@ function reducer(state, action) {
       s.day = 0;
       s.nights = { 1: { step: 0, data: {} } };
       s.log = [];
+      // En la preparación se eligen por rol (los roles todavía no estaban repartidos); en la partida, por jugador.
+      const holderOf = (roleId) => s.players.find((p) => p.role === roleId)?.id ?? null;
+      if (s.redHerring) s.redHerringPlayer = holderOf(s.redHerring);
+      if (s.grandchildRole) s.grandchild = holderOf(s.grandchildRole);
+      s.redHerring = null;
+      s.grandchildRole = null;
       log(s, `🎲 Comienza la partida con ${s.players.length} jugadores.`);
       return s;
     }
@@ -438,21 +459,23 @@ function reducer(state, action) {
     case "NIGHT_GOTO": {
       s.nights[s.night] ??= { step: 0, data: {} };
       const night = s.nights[s.night];
+      const steps = nightSteps(state, s.night);
+      // El paso actual se busca por id: la lista de pasos puede cambiar durante la noche (p. ej. si el Diablillo se mata).
+      const saved = night.stepId ? steps.findIndex((st) => st.id === night.stepId) : -1;
+      const from = saved >= 0 ? saved : night.step;
       // Para la Mucama: al avanzar, se registra quién se despertó por su propia habilidad.
-      if (action.step > night.step) {
-        const steps = nightSteps(state, s.night);
-        for (let i = night.step; i < Math.min(action.step, steps.length); i++) {
-          const st = steps[i];
-          if (!st?.active || !st.role || st.storyteller) continue;
-          if (isDemon({ role: st.role }) && exorcistBlocks(state, s.night)) continue; // lo despertó el Exorcista
-          night.woke ??= {};
-          night.woke[st.id] = st.holders.filter((id) => {
-            const p = byId(state, id);
-            return p && (isAliveReally(p) || (p.death?.when === "noche" && p.death?.n === s.night));
-          });
-        }
+      for (let i = from; i < Math.min(action.step, steps.length); i++) {
+        const st = steps[i];
+        if (!st?.active || !st.role || st.storyteller) continue;
+        if (isDemon({ role: st.role }) && exorcistBlocks(state, s.night)) continue; // lo despertó el Exorcista
+        night.woke ??= {};
+        night.woke[st.id] = st.holders.filter((id) => {
+          const p = byId(state, id);
+          return p && (isAliveReally(p) || (p.death?.when === "noche" && p.death?.n === s.night));
+        });
       }
       night.step = action.step;
+      night.stepId = action.stepId ?? steps[action.step]?.id ?? null;
       return s;
     }
     case "NIGHT_DATA": {
@@ -466,7 +489,9 @@ function reducer(state, action) {
         const prev = byId(s, s.poisonTarget);
         if (prev) prev.poisoned = false;
       }
+      const poisoner = s.players.find((p) => p.alive && p.role === "envenenador");
       s.poisonTarget = action.targetId ?? null;
+      s.poisonerId = poisoner?.id ?? null;
       const t = byId(s, action.targetId);
       if (t) {
         t.poisoned = true;
@@ -635,6 +660,7 @@ function reducer(state, action) {
       kill(s, action.impId, "starpass");
       const np = byId(s, action.newId);
       if (np) {
+        clearRoleEffects(s, np);
         np.formerRole = np.role;
         np.role = "diablillo";
         log(s, `😈 ${np.name} (${ROLES[np.formerRole]?.name}) es el nuevo Diablillo.`);
@@ -714,7 +740,6 @@ function reducer(state, action) {
       if (p && effect === "kill" && !p.alive && p.death?.cause === "ejecucion" && p.death?.n === s.day) {
         p.alive = true;
         p.death = null;
-        p.deadVote = true;
       }
       if (p && effect === "fool") p.spent = false;
       if (p && effect === "zombuul" && p.fakeDead) {
@@ -791,7 +816,6 @@ function reducer(state, action) {
         p.alive = true;
         p.fakeDead = false;
         p.death = null;
-        p.deadVote = true;
         log(s, `↩️ ${p.name} vuelve a estar vivo.`);
       }
       return s;
@@ -803,12 +827,6 @@ function reducer(state, action) {
       if (!p.poisoned && s.pukkaTarget === p.id) s.pukkaTarget = null;
       return s;
     }
-    case "TOGGLE_DEAD_VOTE": {
-      const p = byId(s, action.id);
-      p.deadVote = !p.deadVote;
-      if (!p.alive) log(s, p.deadVote ? `↩️ ${p.name} recupera su voto de muerto.` : `🗳️ ${p.name} usó su voto de muerto.`);
-      return s;
-    }
     case "SET_NOTE": {
       const p = byId(s, action.id);
       p.notes = action.notes;
@@ -817,6 +835,7 @@ function reducer(state, action) {
     case "CHANGE_ROLE": {
       const p = byId(s, action.id);
       const prevRole = p.role;
+      if (prevRole !== action.roleId) clearRoleEffects(s, p);
       p.role = action.roleId;
       p.drunkAs = ["borracho", "lunatic"].includes(action.roleId)
         ? (action.drunkAs ?? (prevRole === action.roleId ? p.drunkAs : null) ?? believedToken(s, action.roleId))
@@ -891,7 +910,30 @@ function reducer(state, action) {
 // flush en pagehide, recuperación ante datos corruptos y sincronía entre pestañas.
 // ---------------------------------------------------------------------------
 
-function loadState() {
+/**
+ * Adapta partidas guardadas con versiones anteriores:
+ * - roles que ya no existen (el Torpe) se quitan de la bolsa, los bluffs y los jugadores;
+ * - el falso positivo de la Adivina se guardaba como id de jugador en redHerring.
+ */
+function migrateRoles(state) {
+  const known = (r) => !!r && !!ROLES[r];
+  state.bag = (state.bag ?? []).filter(known);
+  state.demonBluffs = (state.demonBluffs ?? []).filter(known);
+  state.minionBluffs = (state.minionBluffs ?? []).filter(known);
+  if (!known(state.drunkToken)) state.drunkToken = null;
+  for (const p of state.players) {
+    if (p.role && !known(p.role)) p.role = null;
+    if (p.drunkAs && !known(p.drunkAs)) p.drunkAs = null;
+    if (p.formerRole && !known(p.formerRole)) p.formerRole = null;
+  }
+  if (state.redHerring && !known(state.redHerring)) {
+    if (state.players.some((p) => p.id === state.redHerring)) state.redHerringPlayer = state.redHerring;
+    state.redHerring = null;
+  }
+}
+
+/** freshTimer: al abrir la app (no al sincronizar con otra pestaña) el timer vuelve a 5 min si no está corriendo. */
+function loadState({ freshTimer = false } = {}) {
   let raw;
   try {
     raw = localStorage.getItem(STORAGE_KEY);
@@ -903,10 +945,15 @@ function loadState() {
     const env = JSON.parse(raw);
     if (env?.schema !== SCHEMA || typeof env.state !== "object") throw new Error("schema");
     // Se completan campos faltantes con los valores por defecto.
-    const base = initialState(env.state.timer?.minutes ?? 5);
+    const base = initialState();
+    const saved = env.state;
     // Partidas guardadas antes de BMR: se completan los campos nuevos (guion "tb" por defecto).
-    const players = (env.state.players ?? []).map((p) => ({ ...newPlayer(p.name, p.id), ...p }));
-    return { ...base, ...env.state, players, timer: { ...base.timer, ...env.state.timer } };
+    const players = (saved.players ?? []).map((p) => ({ ...newPlayer(p.name, p.id), ...p }));
+    const state = { ...base, ...saved, players, timer: { ...base.timer, ...saved.timer } };
+    migrateRoles(state);
+    // Al abrir la app el timer arranca en 5 min, salvo que esté corriendo (sigue aunque recargues).
+    if (freshTimer && !state.timer.endsAt) state.timer = base.timer;
+    return state;
   } catch (e) {
     try {
       localStorage.setItem(`${STORAGE_KEY}:corrupt:${Date.now()}`, raw);
@@ -950,7 +997,7 @@ export function saveSettings(settings) {
 const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
-  const [state, dispatch] = useReducer(reducer, undefined, () => loadState() ?? initialState());
+  const [state, dispatch] = useReducer(reducer, undefined, () => loadState({ freshTimer: true }) ?? initialState());
   const latest = useRef(state);
   // Último estado que ya está en localStorage (leído o escrito): evita reescrituras
   // innecesarias y que una pestaña pise datos más nuevos de otra.
@@ -986,3 +1033,4 @@ export function StoreProvider({ children }) {
 }
 
 export const useStore = () => useContext(StoreContext);
+

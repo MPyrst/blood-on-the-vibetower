@@ -1,11 +1,31 @@
-// Roles de Roles.pdf (Trouble Brewing, versión del grupo) y de Bad Moon Rising.
+// Roles de Trouble Brewing (versión del grupo: con Buchón, sin Mayordomo) y de Bad Moon Rising.
 import { BMR_FIRST_NIGHT, BMR_OTHER_NIGHTS, BMR_ROLES } from "./rolesBmr.js";
 
 export const TEAMS = {
-  civil: { label: "Civil", plural: "Civiles", good: true, tone: "blue" },
-  forastero: { label: "Forastero", plural: "Forasteros", good: true, tone: "violet" },
-  minion: { label: "Minion", plural: "Minions", good: false, tone: "orange" },
-  demonio: { label: "Demonio", plural: "Demonios", good: false, tone: "pink" },
+  civil: {
+    label: "Civil",
+    plural: "Civiles",
+    good: true,
+    color: "rgb(113, 113, 255)",
+  },
+  forastero: {
+    label: "Forastero",
+    plural: "Forasteros",
+    good: true,
+    color: "rgb(162, 207, 240)",
+  },
+  minion: {
+    label: "Minion",
+    plural: "Minions",
+    good: false,
+    color: "rgb(243, 116, 90)",
+  },
+  demonio: {
+    label: "Demonio",
+    plural: "Demonios",
+    good: false,
+    color: "rgb(243, 58, 21)",
+  },
 };
 
 export const TEAM_ORDER = ["civil", "forastero", "minion", "demonio"];
@@ -15,7 +35,7 @@ const TB_ROLES = {
   chef: {
     name: "Chef",
     team: "civil",
-    icon: "🍳",
+    icon: "👨‍🍳",
     ability:
       "1ª noche: sabe cuántos pares de jugadores del Mal están sentados juntos (3 malos seguidos = 2 pares).",
   },
@@ -67,7 +87,7 @@ const TB_ROLES = {
   monje: {
     name: "Monje",
     team: "civil",
-    icon: "🙏",
+    icon: "✝️",
     ability: "Cada noche (salvo la 1ª) protege a un jugador (no a sí mismo) del DEMONIO.",
   },
   cazador: {
@@ -91,7 +111,7 @@ const TB_ROLES = {
   virgen: {
     name: "Virgen",
     team: "civil",
-    icon: "🕊️",
+    icon: "🙏",
     ability:
       "La 1ª vez que la nominan, si quien nomina es CIVIL, ese civil es ejecutado al instante y termina el día.",
   },
@@ -113,7 +133,7 @@ const TB_ROLES = {
   recluso: {
     name: "Recluso",
     team: "forastero",
-    icon: "🏚️",
+    icon: "🕯️",
     ability: "Podría registrarse como MINION o DEMONIO ante habilidades, incluso muerto.",
   },
   santo: {
@@ -122,19 +142,12 @@ const TB_ROLES = {
     icon: "😇",
     ability: "Si es ejecutado, el equipo del Bien pierde inmediatamente.",
   },
-  torpe: {
-    name: "Torpe",
-    team: "forastero",
-    icon: "🤕",
-    ability:
-      "Al morir anuncia su rol y elige un jugador vivo: si es del Mal, gana el Mal; si es bueno, no pasa nada.",
-  },
 
   // ---------- MINIONS ----------
   baron: {
     name: "Barón",
     team: "minion",
-    icon: "🎖️",
+    icon: "⚔️",
     ability: "[+2 FORASTEROS] (se agregan 2 forasteros y se quitan 2 civiles).",
   },
   envenenador: {
@@ -172,14 +185,15 @@ const TB_FIRST_NIGHT = [
   "_dusk",
   "_minions",
   "_demon",
+  "_minion_bluffs",
   "envenenador",
+  "espia",
   "lavandera",
   "bibliotecario",
   "investigador",
   "chef",
   "empatica",
   "adivina",
-  "espia",
   "_dawn",
 ];
 
@@ -187,13 +201,13 @@ const TB_OTHER_NIGHTS = [
   "_dusk",
   "envenenador",
   "monje",
+  "espia",
   "_newdemon",
   "diablillo",
   "criador",
+  "sepulturero",
   "empatica",
   "adivina",
-  "sepulturero",
-  "espia",
   "_dawn",
 ];
 
@@ -201,13 +215,15 @@ const TB_OTHER_NIGHTS = [
 export const SCRIPTS = {
   tb: {
     name: "Trouble Brewing",
-    subtitle: "Versión del grupo (con Buchón y Torpe)",
+    label: "Trouble Brewing + Buchón - Mayordomo",
+    subtitle: "Versión del grupo: con Buchón, sin Mayordomo",
     icon: "🍺",
     firstNight: TB_FIRST_NIGHT,
     otherNights: TB_OTHER_NIGHTS,
   },
   bmr: {
     name: "Bad Moon Rising",
+    label: "Bad Moon Rising",
     subtitle: "Muertes, protecciones y demonios raros",
     icon: "🌕",
     firstNight: BMR_FIRST_NIGHT,

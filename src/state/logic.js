@@ -90,10 +90,17 @@ export function empathCount(state, id) {
   return aliveNeighbors(state, id).filter(isEvil).length;
 }
 
+/**
+ * Falso positivo de la Adivina. En la preparación se elige por rol (state.redHerring), porque todavía
+ * no se repartieron los roles; al empezar la partida pasa a ser un jugador (state.redHerringPlayer).
+ */
+export const isRedHerring = (state, p) =>
+  !!p && ((!!state.redHerring && state.redHerring === p.role) || (!!state.redHerringPlayer && state.redHerringPlayer === p.id));
+
 export function fortuneResult(state, ids) {
   return ids.some((id) => {
     const p = byId(state, id);
-    return p && (p.role === "diablillo" || state.redHerring === id);
+    return !!p && (p.role === "diablillo" || isRedHerring(state, p));
   });
 }
 
@@ -107,12 +114,18 @@ export const shuffle = (arr) => {
 };
 export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-/** Roles buenos del guion que no están en juego (ni como falso rol del Borracho). */
+/**
+ * Roles buenos del guion que no están en la bolsa ni como falso rol del Borracho.
+ * Se usa la bolsa (y no los jugadores) porque los bluffs se eligen antes de repartir los roles.
+ */
 export function goodRolesNotInPlay(state) {
-  const used = new Set(state.players.flatMap((p) => [p.role, p.drunkAs].filter(Boolean)));
+  const used = new Set([...state.bag, state.drunkToken].filter(Boolean));
   const script = scriptOf(state);
   return [...rolesOfTeam("civil", script), ...rolesOfTeam("forastero", script)].filter((r) => !used.has(r));
 }
+
+/** Roles que no sirven como bluff: quien los tiene no sabe que los tiene (Borracho, Lunático). */
+export const UNBLUFFABLE = ["borracho", "lunatic"];
 
 /**
  * Sugerencia para Lavandera / Bibliotecario / Investigador.
@@ -231,8 +244,8 @@ export function nightSteps(state, n) {
       if (!minions.length) continue;
       steps.push({
         id,
-        title: "Info de Minions",
-        icon: "👥",
+        title: "Reconocimiento del Mal",
+        icon: "😈👥",
         holders: minions.map((p) => p.id),
         active: true,
       });
@@ -246,6 +259,19 @@ export function nightSteps(state, n) {
         title: "Info del Demonio",
         icon: "😈",
         holders: demons.map((p) => p.id),
+        active: true,
+      });
+      continue;
+    }
+    if (id === "_minion_bluffs") {
+      const minions = state.players.filter((p) => teamOf(p) === "minion");
+      if (!minions.length || !inPlay(state, "buchon")) continue;
+
+      steps.push({
+        id,
+        title: "Info de los Minions",
+        icon: "👥",
+        holders: minions.map((p) => p.id),
         active: true,
       });
       continue;
@@ -277,13 +303,13 @@ export function nightSteps(state, n) {
     if (id === "criador") {
       const died = holders.some((p) => !p.alive && p.death?.when === "noche" && p.death?.n === n);
       active = died;
-      skipReason = died ? null : "Solo se despierta si murió esta noche";
+      skipReason = died ? null : "Solo se despierta si murió esta noche.";
     }
     if (id === "sepulturero" && active) {
       const ex = state.lastExecution;
       if (!ex || ex.day !== n - 1) {
         active = false;
-        skipReason = "Hoy no hubo ejecución";
+        skipReason = "Hoy no hubo ejecución.";
       }
     }
     if (id === "diablillo" && evil.length === 0) active = false;

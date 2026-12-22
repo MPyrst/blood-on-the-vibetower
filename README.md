@@ -2,7 +2,7 @@
 
 App solo front-end (React + Vite + [StreamUI](https://streamui.org) / Tailwind v4) para moderar partidas. Tiene dos guiones:
 
-- **Trouble Brewing (versión del grupo):** los roles de `Roles.pdf`, sin roles extra.
+- **Trouble Brewing + Buchón - Mayordomo (versión del grupo):** Trouble Brewing con el Buchón y sin el Mayordomo.
 - **Bad Moon Rising:** los 25 roles del guion oficial ([wiki](https://wiki.bloodontheclocktower.com/Bad_Moon_Rising)), con nombres en español.
 
 El guion se elige en el primer paso. Las partidas guardadas antes de que existiera Bad Moon Rising se abren como Trouble Brewing.
@@ -52,17 +52,22 @@ Cómo funciona: `public/sw.js` (service worker, solo activo en el build publicad
 
 ## Preparación
 
-1. **Ronda:** elegís el guion (Trouble Brewing o Bad Moon Rising; cambiarlo vacía la bolsa) y cargás los nombres uno por uno o pegás una lista. Los asientos forman un círculo y se reordenan arrastrando, con mouse o con el dedo. Podés elegir si al soltar se intercambian o se inserta el jugador.
-2. **Bolsa:** elegís los roles de la bolsa, o usás "Bolsa al azar". Se controla contra la tabla de `Reglas.pdf`. En TB el Barón suma 2 forasteros y resta 2 civiles, y si hay Borracho elegís qué ficha de civil va a sacar. En BMR el Padrino suma o resta 1 forastero (se aceptan las dos opciones) y el Lunático saca una ficha del Demonio que está en la bolsa.
-3. **Asignar:** recorrés la ronda en orden y tocás la ficha que sacó cada jugador. Pasa sola al siguiente asiento.
-4. **Preparar:** se elige el falso positivo de la Adivina, los 3 roles falsos para el Demonio, los 3 roles para los Minions si hay Buchón y el nieto si hay Abuela (BMR). Todo tiene un botón para sugerir al azar.
+1. **Ronda de jugadores:** elegís el guion (Trouble Brewing o Bad Moon Rising; cambiarlo vacía la bolsa) y cargás los nombres uno por uno o pegás una lista. No se puede seguir con nombres repetidos. Los asientos forman una herradura abierta hacia el Moderador y se reordenan arrastrando, con mouse o con el dedo. Podés elegir si al soltar se intercambian o se inserta el jugador.
+2. **Set-up:** elegís los roles presentes, o usás "Bolsa al azar". Se controla contra la tabla de `Reglas.pdf`. En TB el Barón suma 2 forasteros y resta 2 civiles, y si hay Borracho elegís qué rol de civil (que no esté en juego) cree tener. En BMR el Padrino suma o resta 1 forastero (se aceptan las dos opciones) y el Lunático saca una ficha del Demonio que está en la bolsa.
+3. **Preparar roles:** antes de repartir se elige todo lo que decide el Moderador: el falso positivo de la Adivina y el nieto de la Abuela (BMR) se eligen por rol, y al empezar la partida pasan al jugador que lo tiene; los 3 bluffs del Demonio y, si hay Buchón, los 3 de los Minions. El Borracho y el Lunático no se ofrecen como bluff. Todo tiene un botón para sugerir al azar, y no se puede seguir sin completarlo.
+4. **Asignar roles:** recorrés la ronda en orden y tocás el rol que sacó cada jugador. Pasa sola al siguiente asiento. Desde acá se empieza la partida.
+
+Una vez armado el Set-up, volver a la ronda o al Set-up pide empezar una nueva partida.
 
 ## Noche
 
-- Muestra los pasos en orden. Solo aparecen los roles en juego, y los que no se despiertan se saltean solos: muertos, Sepulturero sin ejecución, Criador que no murió esa noche.
+- Muestra los pasos en orden. Solo aparecen los roles en juego, y los que no se despiertan se saltean solos: muertos, Sepulturero sin ejecución, Criador que no murió esa noche. Los jugadores que actúan se resaltan en la ronda.
+- Orden del grupo en TB: el Espía se despierta después del Envenenador, y el Sepulturero antes que la Empática y la Adivina.
+- 1ª noche: el Demonio y los Minions se despiertan juntos para reconocerse; después el Demonio ve sus 3 bluffs y, si hay Buchón, cada Minion ve los suyos en un paso aparte.
 - Elegís a los jugadores tocándolos en la ronda.
-- Calcula la información real de cada rol informativo: Chef, Empática, Adivina, Sepulturero, Criador, y sugiere qué mostrarle a Lavandera, Bibliotecario e Investigador.
-- Si quien recibe la información está borracho o envenenado, avisa y sugiere información falsa. También recuerda cuándo el Recluso o el Espía pueden registrarse como otro rol.
+- Muestra los datos para que el Moderador arme la información: los vecinos vivos de la Empática con sus roles, el falso positivo de la Adivina, el rol del ejecutado (Sepulturero) y del elegido (Criador). Para Lavandera, Bibliotecario e Investigador se eligen los 2 jugadores y el rol a mostrar.
+- Si quien recibe la información está borracho o envenenado, avisa. También recuerda cuándo el Recluso o el Espía pueden registrarse como otro rol.
+- Si muere el Envenenador (o deja de serlo), se termina su veneno; lo mismo con la protección del Monje esa noche.
 - Para el ataque del Diablillo tiene en cuenta al Monje, al Soldado y al Alcalde (con la opción de redirigir el ataque). Si se elige a sí mismo, pide qué Minion pasa a ser el Diablillo.
 - El botón "Mostrar al jugador" abre la pantalla completa en negro con letra gigante.
 - Se avanza con ← y →.
@@ -85,11 +90,8 @@ Cómo funciona: `public/sw.js` (service worker, solo activo en el build publicad
 La nominación y la votación se hacen en la mesa, sin la app. La app solo registra el resultado.
 
 - **Ejecución:** botón "Ejecutar a un jugador", después tocás al jugador en la ronda (o en la lista) y confirmás. Muestra cuántos votos hacen falta (50% de los vivos o más; un empate no ejecuta a nadie). Se puede deshacer, y al deshacer también se revierte la conversión de la Mujer Escarlata si la ejecución la había provocado.
-- **Votos de muertos:** lista de los muertos. Tocás a los que votaron para marcar que gastaron su único voto (tocar de nuevo se lo devuelve).
-- **Virgen:** si la nominan por primera vez, elegís quién la nominó y la app resuelve: si es Civil, lo ejecuta al instante.
-- **Cazador:** elegís a quién dispara y la app resuelve.
-- Timer configurable en minutos, con alarma al terminar. Sigue corriendo aunque recargues la página.
-- Alertas automáticas para Santo, Torpe, Alcalde, Mujer Escarlata y las condiciones de victoria.
+- **Timer:** minutos configurables (atajos de 3 a 8), con una melodía corta al terminar. Al iniciarlo pasa a pantalla completa con los vivos y los votos para ejecutar (vista para los jugadores); "MOSTRAR TABLERO" vuelve a la ronda. Al abrir la app arranca en 5 minutos, pero si estaba corriendo sigue aunque recargues la página.
+- Alertas automáticas para Santo, Alcalde, Mujer Escarlata y las condiciones de victoria.
 - También se puede ejecutar a un jugador muerto ("Mostrar muertos"): cuenta como ejecución, pero no muere de nuevo.
 
 ### Día en Bad Moon Rising
@@ -102,17 +104,17 @@ La nominación y la votación se hacen en la mesa, sin la app. La app solo regis
 
 ## En cualquier momento
 
-- Colores por equipo (bueno o malo) e íconos de envenenado, borracho, muerto y voto de muerto disponible.
+- Colores por tipo de rol (Civil, Forastero, Minion, Demonio) e íconos de estado (envenenado, borracho, falso positivo, protegido…) alrededor de cada asiento.
 - Ficha de cada jugador con notas.
 - Pestañas de Grimorio (lista con cambios rápidos) e Historial.
-- Modo oscuro y botón para ocultar los roles, para cuando los jugadores miran la pantalla.
+- Modo oscuro.
 - La partida se guarda en el navegador (`localStorage`) con cada cambio, así que un F5 no pierde nada. También se sincroniza entre pestañas.
 - "Nueva partida" pregunta si mantener la misma ronda con roles nuevos o borrar todo.
 
 ## Decisiones de diseño
 
 - Con 5 o 6 jugadores, la regla oficial omite que Minions y Demonio se conozcan. Los PDFs no dicen nada, así que el paso queda activo y aparece una nota para que el Moderador decida.
-- La tabla llega a 15 jugadores. Si son más, los extras se cuentan como civiles y la app avisa.
+- La tabla llega a 15 jugadores. Si son más, los extras se cuentan como civiles y la app avisa (todavía no hay Viajantes).
 - BMR: la wiki no tiene traducción oficial al español, así que los nombres de los roles son propios (Abuela, Marinero, Mucama…). Los demonios conservan su nombre.
 - BMR: las decisiones que el reglamento deja al Moderador (Pacifista, Hojalatero, regurgitar con el Shabaloth, a quién emborracha el Marinero o el Posadero) se sugieren, pero las confirmás vos.
 

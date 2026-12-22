@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@streamuilib/react";
-import { ROLES } from "../data/roles.js";
+import { ROLES, TEAMS } from "../data/roles.js";
 import { isEvil, isGood } from "../state/logic.js";
 import { statusMarks } from "../state/bmr.js";
 
@@ -15,6 +15,7 @@ export default function SeatCircle({
   onMove,
   moveMode = "swap",
   showRoles = true,
+  colorByTeam = false,
   highlight = [],
   selected = {},
   marks = {},
@@ -25,25 +26,54 @@ export default function SeatCircle({
   const players = state.players;
   const box = useRef(null);
   const [size, setSize] = useState(500);
+  const [height, setHeight] = useState(400);
   const [drag, setDrag] = useState(null); // {id, x, y, over}
   const start = useRef(null);
 
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setSize(e.contentRect.width));
+    const ro = new ResizeObserver(([e]) => {
+      setSize(e.contentRect.width);
+      setHeight(e.contentRect.height);
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
   const n = Math.max(players.length, 1);
-  const radius = size * 0.39;
-  const token = Math.max(56, Math.min(124, ((2 * Math.PI * radius) / n) * 0.74, size * 0.24));
+
+  // Cada asiento es un rectángulo de 1.5 × 0.75 "fichas".
+  const token = Math.max(56, Math.min(124, ((2 * Math.PI * size * 0.45) / n) * 0.74, size * 0.24));
+  const tokenW = token * 1.5;
+  // Herradura abierta hacia el Moderador. Los radios se limitan para que ningún asiento se salga del recuadro
+  // (con un radio fijo del 45% del ancho, en pantallas de menos de ~1900 px se cortaban los asientos de la izquierda).
+  const centerX = size / 2;
+  const centerY = height / 2 - 40;
+  const radiusX = Math.max(0, Math.min(size * 0.45, centerX - tokenW / 2));
+  const radiusY = Math.max(0, Math.min(height * 0.35, centerY - token / 2));
 
   const centerOf = (i) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
-    return { x: size / 2 + radius * Math.cos(a), y: size / 2 + radius * Math.sin(a) };
+    const gap = Math.PI / 3.5;
+    const startAngle = Math.PI / 2 + gap / 2;
+    const totalAngle = 2 * Math.PI - gap;
+
+    // Distribuir desde un extremo del hueco hasta el otro.
+    const a = n === 1 ? (3 * Math.PI) / 2 : startAngle + (i * totalAngle) / (n - 1);
+
+    return {
+      x: centerX + radiusX * Math.cos(a),
+      y: centerY + radiusY * Math.sin(a),
+    };
   };
+
+  const leftIndex = players.reduce((bestIndex, _, i) => (centerOf(i).x < centerOf(bestIndex).x ? i : bestIndex), 0);
+
+  const rightIndex = players.reduce((bestIndex, _, i) => (centerOf(i).x > centerOf(bestIndex).x ? i : bestIndex), 0);
+
+  const topIndices = new Set([...players.keys()].sort((a, b) => centerOf(a).y - centerOf(b).y).slice(0, n % 2 === 0 ? 2 : 1));
+
+  const extremeIndices = new Set([...topIndices].flatMap((i) => [i - 1, i + 1]).filter((i) => i >= 0 && i < n && !topIndices.has(i)));
 
   const local = (e) => {
     const r = box.current.getBoundingClientRect();
@@ -104,20 +134,39 @@ export default function SeatCircle({
   }, []);
 
   return (
-    <div ref={box} className="relative mx-auto aspect-square w-full max-w-[min(100%,82vh)] select-none">
+    <div ref={box} className="relative mx-auto aspect-[5/4] w-full max-w-none select-none">
       {/* aro */}
       <div
-        className="pointer-events-none absolute rounded-full border-2 border-dashed border-ink/25"
-        style={{ left: size / 2 - radius, top: size / 2 - radius, width: radius * 2, height: radius * 2 }}
+        className="pointer-events-none absolute rounded-full border border-dashed border-ink/25"
+        style={{
+          left: centerX - radiusX,
+          top: centerY - radiusY,
+          width: radiusX * 2,
+          height: radiusY * 2,
+        }}
       />
+
+      {/* moderador */}
+      <div
+        className="absolute flex items-center justify-center border border-ink bg-green-400 px-7 py-3 text-lg font-bold text-black shadow-brutal-sm"
+        style={{
+          left: centerX,
+          top: centerY + radiusY + 28,
+          transform: "translateX(-50%)",
+          borderRadius: 8,
+        }}
+      >
+        MODERADOR
+      </div>
+
       {/* centro */}
       <div
         className="absolute flex flex-col items-center justify-center text-center"
         style={{
-          left: size / 2 - radius + token * 0.62,
-          top: size / 2 - radius + token * 0.62,
-          width: Math.max(0, radius * 2 - token * 1.24),
-          height: Math.max(0, radius * 2 - token * 1.24),
+          left: centerX - radiusX + token * 0.62,
+          top: centerY - radiusY + token * 0.62,
+          width: Math.max(0, radiusX * 2 - token * 1.24),
+          height: Math.max(0, radiusY * 2 - token * 1.24),
         }}
       >
         {children}
@@ -130,6 +179,9 @@ export default function SeatCircle({
         const good = isGood(p);
         const evil = isEvil(p);
         const isOver = drag?.over === p.id;
+        const isExtreme = extremeIndices.has(i);
+        const isTop = topIndices.has(i);
+        const isSide = i === leftIndex || i === rightIndex;
         const sel = selected[p.id];
         const hl = highlight.includes(p.id);
         return (
@@ -144,7 +196,7 @@ export default function SeatCircle({
             onPointerCancel={onPointerCancel}
             onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSeatClick?.(p.id))}
             className={cn(
-              "seat-token absolute flex flex-col items-center justify-center gap-0.5 border-2 border-ink px-1 text-center shadow-brutal-sm outline-none",
+              "seat-token absolute flex flex-col items-center justify-center gap-0.5 border border-ink px-1 text-center shadow-brutal-sm outline-none",
               "transition-[box-shadow,transform,background-color] duration-150 focus-visible:ring-4 focus-visible:ring-blue",
               picking ? "cursor-crosshair" : draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
               showRoles && good === true && "bg-blue-soft",
@@ -153,24 +205,23 @@ export default function SeatCircle({
               !p.alive && "bg-paper-sunken! opacity-70",
               dragging && "z-50 scale-110 shadow-brutal-lg",
               isOver && "ring-4 ring-lime",
-              hl && "ring-4 ring-orange",
-              sel && "ring-4 ring-lime",
+              hl && "ring-8 ring-lime",
+              sel && "ring-2 ring-lime",
             )}
             style={{
-              left: c.x - token / 2,
+              left: c.x - tokenW / 2,
               top: c.y - token / 2,
-              width: token,
-              height: token,
-              borderRadius: 18,
+              width: tokenW,
+              height: token * 0.75,
+              borderRadius: 10,
+              zIndex: i === 0 ? 2 : i === 1 ? 1 : undefined,
               transition: dragging ? "none" : undefined,
+              backgroundColor: colorByTeam && showRoles && role && p.alive ? TEAMS[role.team].color : undefined,
             }}
           >
-            <span className="absolute -top-2.5 -left-2.5 grid size-6 place-items-center rounded-full border-2 border-ink bg-paper-raised text-[11px] font-bold">
-              {i + 1}
-            </span>
-            {sel && (
-              <span className="absolute -top-2.5 -right-2.5 border-2 border-ink bg-lime px-1 text-[11px] font-bold text-on-bright">
-                {sel}
+            {state.phase !== "game" && (
+              <span className="absolute -top-2.5 -left-2.5 grid size-6 place-items-center rounded-full border border-ink bg-paper-raised text-[11px] font-bold">
+                {i + 1}
               </span>
             )}
             {showRoles && role && (
@@ -184,18 +235,39 @@ export default function SeatCircle({
               </span>
             )}
             <span
-              className={cn("w-full truncate font-bold leading-tight", !p.alive && "line-through")}
+              className={cn(
+                "w-full truncate font-bold leading-tight",
+                !p.alive && "line-through",
+                colorByTeam && p.alive && role?.team === "forastero" && "text-black",
+              )}
               style={{ fontSize: Math.max(11, token * 0.15) }}
             >
               {p.name}
             </span>
             {showRoles && role && (
-              <span className="w-full truncate leading-tight text-ink-muted" style={{ fontSize: Math.max(9, token * 0.11) }}>
+              <span
+                className={cn(
+                  "w-full truncate leading-tight",
+                  !colorByTeam || !p.alive ? "text-ink-muted" : role.team === "forastero" ? "text-black" : "text-white",
+                )}
+                style={{ fontSize: Math.max(9, token * 0.11) }}
+              >
                 {role.name}
                 {["borracho", "lunatic"].includes(p.role) && p.drunkAs ? ` (${ROLES[p.drunkAs].name})` : ""}
               </span>
             )}
-            <StatusRow p={p} state={state} showRoles={showRoles} extra={marks[p.id]} size={token} />
+            <StatusRow
+              p={p}
+              state={state}
+              showRoles={showRoles}
+              extra={marks[p.id]}
+              size={token}
+              inwardX={centerX - c.x}
+              inwardY={centerY - c.y}
+              isExtreme={isExtreme}
+              isTop={isTop}
+              isSide={isSide}
+            />
           </div>
         );
       })}
@@ -203,20 +275,42 @@ export default function SeatCircle({
   );
 }
 
-function StatusRow({ p, state, showRoles, extra = [], size }) {
+function StatusRow({ p, state, showRoles, extra = [], size, inwardX, inwardY, isExtreme, isTop, isSide }) {
   const items = [];
-  if (!p.alive) items.push(p.deadVote ? ["🗳️", "Tiene su voto de muerto"] : ["🚫", "Ya usó su voto de muerto"]);
   items.push(...statusMarks(state, p, showRoles));
   for (const e of extra) items.push(e);
   if (!items.length) return null;
+
+  const horizontal = inwardX >= 0 ? "right" : "left";
+  const vertical = inwardY >= 0 ? "bottom" : "top";
+
   return (
-    <span className="absolute -bottom-3 left-1/2 flex -translate-x-1/2 gap-0.5">
+    <span
+      className="absolute flex gap-0.5"
+      style={{
+        ...(isTop ? { left: "50%", top: "100%" } : isSide ? { [horizontal]: 0, top: "50%" } : { [vertical]: 0, [horizontal]: 0 }),
+
+        transform: isTop
+          ? "translate(-50%, -10%)"
+          : isSide
+            ? `translate(${inwardX >= 0 ? (horizontal === "left" ? "-10%" : "50%") : "-50%"}, -50%)`
+            : isExtreme
+              ? `translate(${horizontal === "left" ? "-30%" : "30%"}, ${vertical === "top" ? "-10%" : "85%"})`
+              : inwardX >= 0
+                ? `translate(${horizontal === "left" ? "-10%" : "50%"}, ${vertical === "top" ? "-10%" : "10%"})`
+                : `translate(-50%, ${vertical === "top" ? "-20%" : "20%"})`,
+      }}
+    >
       {items.map(([icon, title], k) => (
         <span
           key={k}
           title={title}
-          className="grid place-items-center rounded-full border-2 border-ink bg-paper-raised"
-          style={{ width: Math.max(20, size * 0.22), height: Math.max(20, size * 0.22), fontSize: Math.max(10, size * 0.12) }}
+          className="grid place-items-center rounded-full border border-ink bg-paper-raised"
+          style={{
+            width: Math.max(36, size * 0.38),
+            height: Math.max(36, size * 0.38),
+            fontSize: Math.max(20, size * 0.22),
+          }}
         >
           {icon}
         </span>

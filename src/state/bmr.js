@@ -10,6 +10,7 @@ import {
   isDemon,
   isGood,
   isImpaired,
+  isRedHerring,
   nightData,
   teamOf,
 } from "./logic.js";
@@ -123,7 +124,7 @@ export function statusMarks(state, p, showRoles = true) {
   if (p.poisoned) items.push(["🧪", state.pukkaTarget === p.id ? "Envenenado por el Pukka" : "Envenenado"]);
   const sources = drunkSources(p, state).filter((s) => s !== "minstrel");
   if (sources.length) items.push(["🍺", `Borracho (${sources.map(drunkSourceLabel).join(", ")})`]);
-  if (state.redHerring === p.id) items.push(["🎯", "Falso positivo de la Adivina"]);
+  if (isRedHerring(state, p)) items.push(["🔮", "Falso positivo de la Adivina"]);
   if (state.grandchild === p.id) items.push(["👶", "Nieto de la Abuela"]);
   if (p.fakeDead) items.push(["🧟", "Zombuul: cuenta como muerto pero está vivo"]);
   if (p.spent && p.role && ["fool", "courtier", "professor", "assassin", "zombuul"].includes(p.role)) items.push(["⛔", "Ya usó su habilidad"]);

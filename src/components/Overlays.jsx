@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Alert, Badge, Button, Dialog, Input, Switch, Textarea } from "@streamuilib/react";
 import { causeLabel, useStore } from "../state/store.jsx";
 import { ROLES, TEAMS, rolesOfTeam, scriptRoleIds } from "../data/roles.js";
-import { byId, holdersOf, isEvil, isGood, scriptOf, teamOf } from "../state/logic.js";
+import { byId, holdersOf, isEvil, isGood, isRedHerring, scriptOf, teamOf } from "../state/logic.js";
 import { drunkSourceLabel } from "../state/bmr.js";
 import { RoleSelect, TeamBadge } from "./ui.jsx";
 
@@ -91,7 +91,7 @@ export function PlayerDialog({ playerId, onClose }) {
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           {role && <TeamBadge team={role.team} />}
-          {role && <Badge tone={isGood(p) ? "blue" : "pink"}>{isEvil(p) ? "Malvado" : "Bueno"}</Badge>}
+          {role && <Badge style={{ backgroundColor: isEvil(p) ? TEAMS.minion.color : TEAMS.civil.color }}>{isEvil(p) ? "Equipo del Mal" : "Equipo del Bien"}</Badge>}
           {p.formerRole && <Badge tone="paper">antes: {ROLES[p.formerRole].name}</Badge>}
           {!p.alive && <Badge tone="paper">{p.fakeDead ? "🧟 cuenta como muerto (Zombuul)" : `💀 ${causeLabel(p.death?.cause ?? "manual")}`}</Badge>}
           {(p.drunk ?? []).map((d) => (
@@ -126,9 +126,8 @@ export function PlayerDialog({ playerId, onClose }) {
         </div>
 
         <div className="flex flex-col gap-3">
-          <Toggle id="sw-alive" label="Vivo" checked={p.alive} onChange={() => dispatch({ type: "TOGGLE_ALIVE", id: p.id })} />
+          <Toggle id="sw-alive" label="🟢 Vivo" checked={p.alive} onChange={() => dispatch({ type: "TOGGLE_ALIVE", id: p.id })} />
           <Toggle id="sw-poison" label="🧪 Envenenado" checked={p.poisoned} onChange={() => dispatch({ type: "TOGGLE_POISON", id: p.id })} />
-          {!p.alive && <Toggle id="sw-vote" label="🗳️ Le queda su voto de muerto" checked={p.deadVote} onChange={() => dispatch({ type: "TOGGLE_DEAD_VOTE", id: p.id })} />}
           {bmr && (
             <>
               <Toggle
@@ -163,12 +162,16 @@ export function PlayerDialog({ playerId, onClose }) {
               )}
             </>
           )}
-          {!bmr && p.role !== "diablillo" && (
+          {!bmr && isGood(p) && (
             <Toggle
               id="sw-rh"
-              label="🎯 Falso positivo de la Adivina"
-              checked={state.redHerring === p.id}
-              onChange={(v) => dispatch({ type: "SET", key: "redHerring", value: v ? p.id : null })}
+              label="🔮 Falso positivo de la Adivina"
+              checked={isRedHerring(state, p)}
+              onChange={(v) => {
+                // Hay un solo falso positivo: marcar a este jugador reemplaza al anterior.
+                dispatch({ type: "SET", key: "redHerring", value: null });
+                dispatch({ type: "SET", key: "redHerringPlayer", value: v ? p.id : null });
+              }}
             />
           )}
         </div>
@@ -185,7 +188,7 @@ export function PlayerDialog({ playerId, onClose }) {
 function Toggle({ id, label, checked, onChange }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <span id={id} className="text-sm font-semibold">
+      <span id={id} className="text-lg font-semibold">
         {label}
       </span>
       <Switch aria-labelledby={id} checked={checked} onCheckedChange={onChange} />

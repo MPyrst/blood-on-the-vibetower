@@ -89,9 +89,9 @@ export function bmrMarks(state, n, add) {
   add(data.devilsadvocate?.target, ["⚖️", "Elegido por el Abogado del Diablo"]);
   add(data.sailor?.target, ["⚓", "Elegido por el Marinero"]);
   for (const k of ["target", "p1", "p2", "p3"]) {
-    add(data.zombuul?.[k], ["🗡️", "Atacado por el Demonio"]);
-    add(data.shabaloth?.[k], ["🗡️", "Atacado por el Demonio"]);
-    add(data.po?.[k], ["🗡️", "Atacado por el Demonio"]);
+    add(data.zombuul?.[k], ["😈", "Atacado por el Demonio"]);
+    add(data.shabaloth?.[k], ["😈", "Atacado por el Demonio"]);
+    add(data.po?.[k], ["😈", "Atacado por el Demonio"]);
   }
   add(data.assassin?.target, ["🗡️", "Atacado por el Asesino"]);
   add(data.godfather?.target, ["🔫", "Atacado por el Padrino"]);
@@ -176,7 +176,7 @@ function SailorStep({ state, d, sp, holder, n }) {
       <Instruction>Despertá al Marinero. Que señale a un jugador vivo: él o el Marinero queda borracho hasta el atardecer.</Instruction>
       <SlotPicker {...sp} label="Elige a" k="target" filter={(p) => p.alive} />
       {target && !failed(state, d, holder) && (
-        <div className="flex flex-col gap-2 border-2 border-ink bg-paper-sunken p-2">
+        <div className="flex flex-col gap-2 border border-ink bg-paper-sunken p-2">
           <span className="text-sm">
             ¿Quién queda borracho? Sugerido: <b>{nameOf(state, suggested)}</b>
             {target.id !== holder.id && (teamOf(target) === "civil" ? " (elegiste a un Civil)" : " (no es Civil: conviene que sea el Marinero)")}.
@@ -239,7 +239,7 @@ function InnkeeperStep({ state, d, sp, holder, n }) {
       <SlotPicker {...sp} label="Jugador A" k="p1" />
       <SlotPicker {...sp} label="Jugador B" k="p2" />
       {picks.length === 2 && !failed(state, d, holder) && (
-        <div className="flex flex-col gap-2 border-2 border-ink bg-paper-sunken p-2">
+        <div className="flex flex-col gap-2 border border-ink bg-paper-sunken p-2">
           <span className="text-sm">¿Cuál queda borracho?{picks.includes(holder.id) && " Si eligió al Posadero, conviene que sea él (y entonces nadie queda protegido)."}</span>
           <div className="flex flex-wrap gap-2">
             {picks.map((id) => (
@@ -586,7 +586,7 @@ function DemonStep({ step, state, d, sp, onShow, holder, n }) {
   const lunChoices = ["c1", "c2", "c3"].map((k) => lunData[k]).filter(Boolean);
 
   const lunaticInfo = lunatic && n > 1 && (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-2 border-ink bg-paper-sunken p-2 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2 border border-ink bg-paper-sunken p-2 text-sm">
       <span>
         🌀 Primero señalale al Lunático (<b>{lunatic.name}</b>) y a quién eligió: <b>{lunChoices.map((x) => nameOf(state, x)).join(", ") || "nadie"}</b>.
       </span>
@@ -712,7 +712,7 @@ function Regurgitate({ state, n }) {
   }
   if (!candidates.length) return null;
   return (
-    <div className="flex flex-col gap-1.5 border-2 border-dashed border-ink p-2 text-sm">
+    <div className="flex flex-col gap-1.5 border border-dashed border-ink p-2 text-sm">
       <span>Opcional (usalo poco): regurgitar a un muerto que eligió anoche. Revive y recupera su habilidad.</span>
       <div className="flex flex-wrap gap-2">
         {candidates.map((p) => (

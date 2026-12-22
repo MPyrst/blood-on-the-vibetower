@@ -22,7 +22,7 @@ export function ShowButton({ onShow, content, label = "Mostrar al jugador" }) {
 export function SlotPicker({ state, label, k, d, slot, setSlot, choose, filter }) {
   const active = slot === k;
   return (
-    <div className={cn("flex items-center gap-2 border-2 p-1.5", active ? "border-ink bg-lime-soft" : "border-transparent")}>
+    <div className={cn("flex items-center gap-2 border p-1.5", active ? "border-ink bg-lime-soft" : "border-transparent")}>
       <button type="button" onClick={() => setSlot(k)} className="w-24 shrink-0 cursor-pointer text-left text-sm font-bold">
         {label} {active && <span className="text-xs font-normal">(tocá la ronda)</span>}
       </button>
@@ -52,7 +52,7 @@ export function ImpairedNote({ players }) {
   if (!bad.length) return null;
   return (
     <Alert tone="warning" title="Habilidad sin efecto">
-      {bad.map((p) => `${p.name} (${impairedLabel(p, state)})`).join(", ")}: su habilidad no funciona y podés darle información falsa.
+      {bad.map((p) => `${p.name} (${impairedLabel(p, state)})`).join(", ")}: su habilidad no funciona.
     </Alert>
   );
 }
@@ -78,7 +78,7 @@ export function DeathResolver({ targetId, cause, stepId, k = "target", blockedRe
   if (res) {
     const who = byId(state, res.id);
     return (
-      <div className="flex items-center justify-between gap-2 border-2 border-ink bg-paper-sunken p-2 text-sm">
+      <div className="flex items-center justify-between gap-2 border border-ink bg-paper-sunken p-2 text-sm">
         <span>
           {title && <b>{title}: </b>}
           {res.text ?? `${who?.name}: ${res.effect === "kill" ? "muere" : "no muere"}`}
@@ -115,7 +115,7 @@ export function DeathResolver({ targetId, cause, stepId, k = "target", blockedRe
   };
 
   return (
-    <div className="flex flex-col gap-2 border-2 border-ink p-2">
+    <div className="flex flex-col gap-2 border border-ink p-2">
       {title && <span className="text-sm font-bold">{title}</span>}
       <Alert tone={check.verdict === "dies" ? "danger" : check.verdict === "maybe" ? "warning" : "info"}>{check.reason}</Alert>
       <div className="flex flex-wrap gap-2">

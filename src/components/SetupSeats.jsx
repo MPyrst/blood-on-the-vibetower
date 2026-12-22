@@ -10,7 +10,13 @@ export default function SetupSeats({ settings, setSettings }) {
   const [name, setName] = useState("");
   const [bulk, setBulk] = useState("");
   const [showBulk, setShowBulk] = useState(false);
+  const [duplicateError, setDuplicateError] = useState(false);
   const count = state.players.length;
+
+  const hasDuplicateNames = () => {
+    const names = state.players.map((p) => p.name.trim().toLowerCase());
+    return new Set(names).size !== names.length;
+  };
 
   const add = (e) => {
     e?.preventDefault();
@@ -27,7 +33,7 @@ export default function SetupSeats({ settings, setSettings }) {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-      <div className="min-w-0">
+      <div className="min-w-0 lg:mt-5 lg:[&>div]:max-h-[calc(100dvh-100px)]">
         <SeatCircle
           state={state}
           showRoles={false}
@@ -36,7 +42,7 @@ export default function SetupSeats({ settings, setSettings }) {
         >
           <div className="text-4xl font-black">{count}</div>
           <div className="text-sm text-ink-muted">jugadores</div>
-          {count > 1 && <div className="mt-2 max-w-48 text-xs text-ink-muted">Arrastrá los asientos para reordenar la ronda (sentido horario).</div>}
+          {count > 1 && <div className="mt-2 max-w-48 text-xs text-ink-muted">Arrastrá los asientos para reordenar la ronda.</div>}
         </SeatCircle>
       </div>
 
@@ -44,14 +50,14 @@ export default function SetupSeats({ settings, setSettings }) {
         <ScriptPicker />
         <Card>
           <CardHeader>
-            <CardTitle as="h2">1 · Armar la ronda</CardTitle>
+            <CardTitle as="h2">1 · Ronda de Jugadores</CardTitle>
             <CardDescription>Cargá a los jugadores en el orden en que están sentados (sentido horario).</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <form onSubmit={add} className="flex gap-2">
               <Input
                 aria-label="Nombre del jugador"
-                placeholder="Nombre y Enter…"
+                placeholder="Nombre + ENTER…"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 frameClassName="flex-1"
@@ -120,11 +126,38 @@ export default function SetupSeats({ settings, setSettings }) {
         </Card>
 
         {count < MIN_PLAYERS && <Alert tone="info">Se necesitan al menos {MIN_PLAYERS} jugadores.</Alert>}
-        {count > 15 && <Alert tone="warning">La tabla oficial llega a 15 jugadores; los extra se cuentan como civiles.</Alert>}
+        {count > 15 && <Alert tone="warning">ATENCIÓN: El juego base llega hasta 15 jugadores. (Por el momento este app NO tiene la posibilidad de agregar VIAJANTES.)</Alert>}
 
-        <Button size="lg" disabled={count < MIN_PLAYERS} onClick={() => dispatch({ type: "SET", key: "phase", value: "roles" })}>
-          Siguiente: roles <ArrowRight />
-        </Button>
+        <div className="flex flex-col items-center gap-3">
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={count < MIN_PLAYERS}
+            onClick={() => {
+              if (hasDuplicateNames()) {
+                setDuplicateError(true);
+                return;
+              }
+
+              setDuplicateError(false);
+              dispatch({ type: "SET", key: "phase", value: "roles" });
+              dispatch({ type: "SET", key: "setupStep", value: "bag" });
+            }}
+          >
+            Siguiente <ArrowRight />
+          </Button>
+
+          {duplicateError && (
+            <Alert tone="warning" className="w-full">
+              <div className="w-full text-center font-semibold">
+                Hay nombres repetidos.
+                <div className="mt-1 text-sm font-normal">
+                  Cada jugador debe tener un nombre diferente.
+                </div>
+              </div>
+            </Alert>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -148,7 +181,7 @@ function ScriptPicker() {
             aria-pressed={current === id}
             onClick={() => dispatch({ type: "SET_SCRIPT", script: id })}
             className={cn(
-              "flex cursor-pointer flex-col items-start border-2 border-ink px-2 py-2 text-left shadow-brutal-sm",
+              "flex cursor-pointer flex-col items-start border border-ink px-2 py-2 text-left shadow-brutal-sm",
               current === id ? "bg-lime text-on-bright" : "bg-paper-raised",
             )}
           >
