@@ -10,6 +10,24 @@ export const demonsOf = (state) => state.players.filter(isDemon);
 /** Vivo de verdad: el Zombuul que "murió" por 1ª vez cuenta como muerto pero sigue vivo. */
 export const isAliveReally = (p) => !!p && (p.alive || !!p.fakeDead);
 
+/** Causas de muerte (p.death.cause), tal como se muestran. */
+const CAUSES = {
+  ejecucion: "ejecutado",
+  demonio: "asesinado por el Demonio",
+  cazador: "abatido por el Cazador",
+  virgen: "ejecutado por la Virgen",
+  starpass: "se mató a sí mismo (Diablillo)",
+  asesino: "asesinado por el Asesino",
+  padrino: "asesinado por el Padrino",
+  chismoso: "muerto por el Chismoso",
+  apostador: "perdió su apuesta (Apostador)",
+  hijoLuna: "elegido por el Hijo de la Luna",
+  hojalatero: "murió (Hojalatero)",
+  abuela: "murió junto a su nieto (Abuela)",
+  manual: "marcado como muerto",
+};
+export const causeLabel = (c) => CAUSES[c] ?? c;
+
 /** Fuentes de borrachera activas del jugador (TB: Borracho; BMR: Marinero, Posadero, Matón, Cortesano, Juglar…). */
 export function drunkSources(p, state, depth = 0) {
   if (!p) return [];
@@ -345,4 +363,4 @@ export function winCheck(state) {
 }
 
 export const phaseLabel = (state) =>
-  state.phase !== "game" ? "Preparación" : state.isNight ? `Noche ${state.night}` : `Día ${state.day}`;
+  state.phase === "end" ? "Fin de la partida" : state.phase !== "game" ? "Preparación" : state.isNight ? `Noche ${state.night}` : `Día ${state.day}`;

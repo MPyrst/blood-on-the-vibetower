@@ -1,19 +1,41 @@
 import { Badge, Select, cn } from "@streamuilib/react";
-import { ROLES, TEAMS, TEAM_ORDER, ROLE_IDS } from "../data/roles.js";
+import { ROLES, SCRIPTS, SCRIPT_IDS, TEAMS, TEAM_ORDER, ROLE_IDS } from "../data/roles.js";
+
+/** Fondo y texto con el color de un tipo de rol (civil, forastero, minion, demonio). */
+export const teamStyle = (team) => (team ? { backgroundColor: TEAMS[team].color, color: TEAMS[team].text } : undefined);
 
 export function TeamBadge({ team, className }) {
   if (!team) return null;
 
   return (
-    <Badge
-      className={className}
-      style={{
-        backgroundColor: TEAMS[team].color,
-        color: "#171717",
-      }}
-    >
+    <Badge className={className} style={teamStyle(team)}>
       {TEAMS[team].label}
     </Badge>
+  );
+}
+
+/** Botones para elegir el guion (Trouble Brewing o Bad Moon Rising). */
+export function ScriptOptions({ value, onChange, className }) {
+  return (
+    <div className={cn("grid grid-cols-2 gap-2", className)}>
+      {SCRIPT_IDS.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={value === id}
+          onClick={() => onChange(id)}
+          className={cn(
+            "flex cursor-pointer flex-col items-start border border-ink px-2 py-2 text-left shadow-brutal-sm",
+            value === id ? "bg-lime text-on-bright" : "bg-paper-raised",
+          )}
+        >
+          <span className="font-black">
+            <span aria-hidden>{SCRIPTS[id].icon}</span> {SCRIPTS[id].name}
+          </span>
+          <span className="text-xs">{SCRIPTS[id].subtitle}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -97,9 +119,9 @@ export function RoleGrid({ roles = ROLE_IDS, isActive, isDisabled, onPick, label
                       "flex min-h-12 cursor-pointer flex-col items-start justify-center border border-ink px-2 py-1.5 text-left text-sm font-semibold shadow-brutal-sm transition-[translate,box-shadow] duration-100",
                       "hover:-translate-x-px hover:-translate-y-px hover:shadow-brutal active:translate-x-0.5 active:translate-y-0.5 active:shadow-none",
                       "disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:hover:translate-0",
-                      colorByTeam ? "text-black" : active ? "text-[#171717]" : "bg-paper-raised",
+                      !active && !colorByTeam && "bg-paper-raised",
                     )}
-                    style={active || colorByTeam ? { backgroundColor: TEAMS[t].color } : undefined}
+                    style={active || colorByTeam ? teamStyle(t) : undefined}
                   >
                     <span>
                       <span aria-hidden>{ROLES[r].icon}</span> {labelFor ? labelFor(r) : ROLES[r].name}

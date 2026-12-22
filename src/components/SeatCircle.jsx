@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@streamuilib/react";
-import { ROLES, TEAMS } from "../data/roles.js";
+import { ROLES } from "../data/roles.js";
 import { isEvil, isGood } from "../state/logic.js";
 import { statusMarks } from "../state/bmr.js";
+import { teamStyle } from "./ui.jsx";
 
 /**
  * Ronda de jugadores en círculo con drag & drop (mouse y táctil).
@@ -184,6 +185,7 @@ export default function SeatCircle({
         const isSide = i === leftIndex || i === rightIndex;
         const sel = selected[p.id];
         const hl = highlight.includes(p.id);
+        const teamColors = colorByTeam && showRoles && role && p.alive ? teamStyle(role.team) : undefined;
         return (
           <div
             key={p.id}
@@ -216,7 +218,7 @@ export default function SeatCircle({
               borderRadius: 10,
               zIndex: i === 0 ? 2 : i === 1 ? 1 : undefined,
               transition: dragging ? "none" : undefined,
-              backgroundColor: colorByTeam && showRoles && role && p.alive ? TEAMS[role.team].color : undefined,
+              ...teamColors,
             }}
           >
             {state.phase !== "game" && (
@@ -234,24 +236,11 @@ export default function SeatCircle({
                 💀
               </span>
             )}
-            <span
-              className={cn(
-                "w-full truncate font-bold leading-tight",
-                !p.alive && "line-through",
-                colorByTeam && p.alive && role?.team === "forastero" && "text-black",
-              )}
-              style={{ fontSize: Math.max(11, token * 0.15) }}
-            >
+            <span className={cn("w-full truncate font-bold leading-tight", !p.alive && "line-through")} style={{ fontSize: Math.max(11, token * 0.15) }}>
               {p.name}
             </span>
             {showRoles && role && (
-              <span
-                className={cn(
-                  "w-full truncate leading-tight",
-                  !colorByTeam || !p.alive ? "text-ink-muted" : role.team === "forastero" ? "text-black" : "text-white",
-                )}
-                style={{ fontSize: Math.max(9, token * 0.11) }}
-              >
+              <span className={cn("w-full truncate leading-tight", !teamColors && "text-ink-muted")} style={{ fontSize: Math.max(9, token * 0.11) }}>
                 {role.name}
                 {["borracho", "lunatic"].includes(p.role) && p.drunkAs ? ` (${ROLES[p.drunkAs].name})` : ""}
               </span>

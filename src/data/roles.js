@@ -1,30 +1,38 @@
 // Roles de Trouble Brewing (versión del grupo: con Buchón, sin Mayordomo) y de Bad Moon Rising.
 import { BMR_FIRST_NIGHT, BMR_OTHER_NIGHTS, BMR_ROLES } from "./rolesBmr.js";
 
+/**
+ * color: fondo de las fichas y asientos de cada tipo de rol.
+ * text: color del texto sobre ese fondo, elegido por contraste (blanco o casi negro).
+ */
 export const TEAMS = {
   civil: {
     label: "Civil",
     plural: "Civiles",
     good: true,
-    color: "rgb(113, 113, 255)",
+    color: "rgb(90, 90, 235)",
+    text: "#ffffff",
   },
   forastero: {
     label: "Forastero",
     plural: "Forasteros",
     good: true,
     color: "rgb(162, 207, 240)",
+    text: "#171717",
   },
   minion: {
     label: "Minion",
     plural: "Minions",
     good: false,
     color: "rgb(243, 116, 90)",
+    text: "#171717",
   },
   demonio: {
     label: "Demonio",
     plural: "Demonios",
     good: false,
     color: "rgb(243, 58, 21)",
+    text: "#ffffff",
   },
 };
 

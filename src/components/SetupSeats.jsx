@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Button, Card, CardContent, CardHeader, CardTitle, CardDescription, Input, Textarea, Alert, cn } from "@streamuilib/react";
+import { Button, Card, CardContent, CardHeader, CardTitle, CardDescription, Input, Textarea, Alert } from "@streamuilib/react";
 import { Trash2, UserPlus, ArrowRight, RotateCw, ClipboardList } from "lucide-react";
 import { useStore } from "../state/store.jsx";
-import { DEFAULT_SCRIPT, MAX_PLAYERS, MIN_PLAYERS, SCRIPTS, SCRIPT_IDS } from "../data/roles.js";
+import { DEFAULT_SCRIPT, MAX_PLAYERS, MIN_PLAYERS } from "../data/roles.js";
 import SeatCircle from "./SeatCircle.jsx";
+import { ScriptOptions } from "./ui.jsx";
 
 export default function SetupSeats({ settings, setSettings }) {
   const { state, dispatch } = useStore();
@@ -173,24 +174,8 @@ function ScriptPicker() {
         <CardTitle as="h2">Guion</CardTitle>
         <CardDescription>¿Con qué roles se juega? Cambiarlo borra la bolsa y los roles ya asignados.</CardDescription>
       </CardHeader>
-      <CardContent className="grid grid-cols-2 gap-2">
-        {SCRIPT_IDS.map((id) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={current === id}
-            onClick={() => dispatch({ type: "SET_SCRIPT", script: id })}
-            className={cn(
-              "flex cursor-pointer flex-col items-start border border-ink px-2 py-2 text-left shadow-brutal-sm",
-              current === id ? "bg-lime text-on-bright" : "bg-paper-raised",
-            )}
-          >
-            <span className="font-black">
-              <span aria-hidden>{SCRIPTS[id].icon}</span> {SCRIPTS[id].name}
-            </span>
-            <span className="text-xs">{SCRIPTS[id].subtitle}</span>
-          </button>
-        ))}
+      <CardContent>
+        <ScriptOptions value={current} onChange={(script) => dispatch({ type: "SET_SCRIPT", script })} />
       </CardContent>
     </Card>
   );

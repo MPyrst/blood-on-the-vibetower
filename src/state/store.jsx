@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useReducer, useRef } from "react";
-import { DEFAULT_SCRIPT, ROLES } from "../data/roles.js";
+import { DEFAULT_SCRIPT, ROLES, SCRIPT_IDS } from "../data/roles.js";
 import {
   byId,
   demonsOf,
@@ -11,6 +11,7 @@ import {
   nightSteps,
   teamOf,
   alivePlayers,
+  causeLabel,
   shuffle,
 } from "./logic.js";
 import { deathCheck, exorcistBlocks } from "./bmr.js";
@@ -41,12 +42,15 @@ export const newPlayer = (name, id = uid()) => ({
   drunk: [], // [{ source, until, by }] until = noche en cuyo atardecer se termina
   spent: false, // ya usó su habilidad (Bufón, Cortesano, Profesor, Asesino, Zombuul)
   fakeDead: false, // Zombuul: cuenta como muerto pero está vivo
+  // Métricas: rol con el que empezó la partida (puede cambiar: Diablillo, Mujer Escarlata…)
+  startRole: null,
+  startDrunkAs: null,
 });
 
 export function initialState(timerMinutes = DEFAULT_TIMER_MINUTES) {
   return {
     script: DEFAULT_SCRIPT, // "tb" | "bmr"
-    phase: "seats", // seats → roles → game
+    phase: "seats", // seats → roles → game → end
     setupStep: "bag", // bag → extras → assign
     players: [],
     bag: [],
@@ -79,6 +83,13 @@ export function initialState(timerMinutes = DEFAULT_TIMER_MINUTES) {
     alerts: [],
     log: [],
     timer: { minutes: timerMinutes, endsAt: null, remaining: timerMinutes * 60000, firedAt: null },
+    // Métricas de la partida (se exportan a CSV al terminar)
+    gameId: null,
+    startedAt: null, // ms
+    endedAt: null, // ms
+    phaseLog: [], // [{ night, n, at }]: cuándo empezó cada noche y cada día
+    executions: [], // [{ day, id, effect }]
+    result: null, // { team: "bien" | "mal", reason } al terminar la partida
   };
 }
 
@@ -86,7 +97,10 @@ export function initialState(timerMinutes = DEFAULT_TIMER_MINUTES) {
 // Helpers que mutan un borrador (el reducer clona el estado antes)
 // ---------------------------------------------------------------------------
 
-const stamp = (s) => (s.phase !== "game" ? "Prep" : s.isNight ? `N${s.night}` : `D${s.day}`);
+const stamp = (s) => (s.phase === "end" ? "Fin" : s.phase !== "game" ? "Prep" : s.isNight ? `N${s.night}` : `D${s.day}`);
+
+/** Métricas: marca el comienzo de una noche o un día. */
+const markPhase = (s) => s.phaseLog.push({ night: s.isNight, n: s.isNight ? s.night : s.day, at: Date.now() });
 
 function log(s, text) {
   s.log.push({ id: uid(), at: stamp(s), text });
@@ -96,23 +110,6 @@ function log(s, text) {
 function alert(s, tone, title, text, actions) {
   s.alerts.push({ id: uid(), tone, title, text, actions });
 }
-
-const CAUSES = {
-  ejecucion: "ejecutado",
-  demonio: "asesinado por el Demonio",
-  cazador: "abatido por el Cazador",
-  virgen: "ejecutado por la Virgen",
-  starpass: "se mató a sí mismo (Diablillo)",
-  asesino: "asesinado por el Asesino",
-  padrino: "asesinado por el Padrino",
-  chismoso: "muerto por el Chismoso",
-  apostador: "perdió su apuesta (Apostador)",
-  hijoLuna: "elegido por el Hijo de la Luna",
-  hojalatero: "murió (Hojalatero)",
-  abuela: "murió junto a su nieto (Abuela)",
-  manual: "marcado como muerto",
-};
-export const causeLabel = (c) => CAUSES[c] ?? c;
 
 const deathStamp = (s, cause, extra = {}) => ({ when: s.isNight ? "noche" : "dia", n: s.isNight ? s.night : s.day, cause, ...extra });
 
@@ -124,9 +121,11 @@ function kill(s, id, cause = "manual") {
   p.alive = false;
   p.fakeDead = false;
   p.death = deathStamp(s, cause);
-  log(s, `💀 ${p.name} (${ROLES[p.role]?.name ?? "sin rol"}) — ${CAUSES[cause] ?? cause}${wasFake ? " (esta vez muere de verdad)" : ""}`);
+  log(s, `💀 ${p.name} (${ROLES[p.role]?.name ?? "sin rol"}) — ${causeLabel(cause)}${wasFake ? " (esta vez muere de verdad)" : ""}`);
 
   if (cause === "ejecucion" || cause === "virgen") s.lastExecution = { id, day: s.day };
+  // Las ejecuciones normales se registran en EXECUTE (también las que no matan); la de la Virgen, acá.
+  if (cause === "virgen") s.executions.push({ day: s.day, id, effect: "kill" });
 
   clearRoleEffects(s, p);
 
@@ -242,7 +241,7 @@ function applyDeath(s, id, cause, effect) {
     p.death = deathStamp(s, cause, { fake: true });
     log(s, `🧟 ${p.name} (Zombuul) "muere": sigue vivo pero cuenta como muerto.`);
   } else {
-    log(s, `🛡️ ${p.name} sobrevive (${CAUSES[cause] ?? cause}).`);
+    log(s, `🛡️ ${p.name} sobrevive (${causeLabel(cause)}).`);
   }
 }
 
@@ -367,7 +366,7 @@ function reducer(state, action) {
       return s;
 
     case "SET_SCRIPT": {
-      if (s.phase === "game" || s.script === action.script) return state;
+      if (!["seats", "roles"].includes(s.phase) || s.script === action.script) return state;
       s.script = action.script;
       s.bag = [];
       s.drunkToken = null;
@@ -451,6 +450,17 @@ function reducer(state, action) {
       if (s.grandchildRole) s.grandchild = holderOf(s.grandchildRole);
       s.redHerring = null;
       s.grandchildRole = null;
+      s.gameId = uid();
+      s.startedAt = Date.now();
+      s.endedAt = null;
+      s.result = null;
+      s.executions = [];
+      s.phaseLog = [];
+      markPhase(s);
+      for (const p of s.players) {
+        p.startRole = p.role;
+        p.startDrunkAs = p.drunkAs;
+      }
       log(s, `🎲 Comienza la partida con ${s.players.length} jugadores.`);
       return s;
     }
@@ -672,6 +682,7 @@ function reducer(state, action) {
       s.day = s.night;
       s.pendingNewDemon = null;
       s.timer = { ...s.timer, endsAt: null, remaining: s.timer.minutes * 60000, firedAt: null };
+      markPhase(s);
       log(s, `☀️ Amanece: Día ${s.day}.`);
       return s;
     }
@@ -698,6 +709,7 @@ function reducer(state, action) {
       s.night = s.day + 1;
       s.nights[s.night] ??= { step: 0, data: {} };
       s.timer = { ...s.timer, endsAt: null, remaining: s.timer.minutes * 60000, firedAt: null };
+      markPhase(s);
       log(s, `🌙 Cae la noche ${s.night}.`);
       // Al atardecer se termina la borrachera "hasta el atardecer" (Marinero, Posadero, Matón, Cortesano, Juglar).
       for (const p of s.players) {
@@ -711,9 +723,13 @@ function reducer(state, action) {
       }
       return s;
     }
-    case "RESUME_NIGHT":
+    case "RESUME_NIGHT": {
       s.isNight = true;
+      // Volver a la noche deshace el amanecer: ese día no cuenta como fase aparte.
+      const last = s.phaseLog.at(-1);
+      if (last && !last.night && last.n === s.day) s.phaseLog.pop();
       return s;
+    }
 
     // ----- Día: ejecución (nominaciones y votos se hacen fuera de la app) -----
     case "EXECUTE": {
@@ -730,6 +746,7 @@ function reducer(state, action) {
       if (wasAlive) applyDeath(s, p.id, "ejecucion", effect);
       else log(s, `⚖️ ${p.name} (ya muerto) fue ejecutado.`);
       s.lastExecution = { id: p.id, day: s.day, effect: wasAlive ? effect : "none" };
+      s.executions.push({ ...s.lastExecution });
       return s;
     }
     case "UNDO_EXECUTION": {
@@ -758,6 +775,7 @@ function reducer(state, action) {
         s.pendingNewDemon = null;
       }
       if (s.winner?.reason?.includes(p?.name)) s.winner = null;
+      s.executions = s.executions.filter((e) => !(e.day === ex.day && e.id === ex.id));
       s.lastExecution = null;
       log(s, `↩️ Se deshizo la ejecución de ${p?.name}.`);
       return s;
@@ -890,9 +908,30 @@ function reducer(state, action) {
       s.timer.remaining = 0;
       return s;
 
+    // ----- Fin de la partida -----
+    case "FINISH_GAME": {
+      if (s.phase !== "game" || !["bien", "mal"].includes(action.team)) return state;
+      const reason = action.reason?.trim() || "Lo decidió el moderador.";
+      s.phase = "end";
+      s.result = { team: action.team, reason };
+      s.gameId ??= uid(); // partidas empezadas antes de que existieran las métricas
+      s.endedAt = Date.now();
+      s.timer = { ...s.timer, endsAt: null, remaining: s.timer.minutes * 60000, firedAt: null };
+      log(s, `🏁 Fin de la partida: gana el ${action.team === "bien" ? "Bien" : "Mal"}. ${reason}`);
+      return s;
+    }
+    case "REOPEN_GAME": {
+      if (s.phase !== "end") return state;
+      s.phase = "game";
+      s.result = null;
+      s.endedAt = null;
+      log(s, "↩️ Se reabrió la partida.");
+      return s;
+    }
+
     case "NEW_GAME": {
       const fresh = initialState(s.timer.minutes);
-      fresh.script = s.script ?? DEFAULT_SCRIPT;
+      fresh.script = SCRIPT_IDS.includes(action.script) ? action.script : (s.script ?? DEFAULT_SCRIPT);
       if (action.keepPlayers && s.players.length) {
         fresh.players = s.players.map((p) => newPlayer(p.name, p.id));
         fresh.phase = "roles";

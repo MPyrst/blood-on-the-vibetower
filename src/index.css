@@ -46,6 +46,14 @@ body {
   animation: timer-flash 0.6s steps(1, end) infinite;
 }
 
+/* Color de las barras de los gráficos (métricas del final), con su versión para modo oscuro. */
+:root {
+  --chart-1: #257de0;
+}
+.dark {
+  --chart-1: #338ced;
+}
+
 /* Sombras más finas que las de StreamUI. */
 @theme {
   --shadow-brutal-sm: 1px 1px 0px var(--ink);

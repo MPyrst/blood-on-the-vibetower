@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Badge, Button, Dialog, Tabs, cn } from "@streamuilib/react";
-import { Moon, RefreshCcw, Sun } from "lucide-react";
+import { Flag, Moon, RefreshCcw, Sun } from "lucide-react";
 import { useStore, loadSettings, saveSettings } from "./state/store.jsx";
 import { alivePlayers, isEvil, phaseLabel, scriptOf, votesNeeded, winCheck } from "./state/logic.js";
 import SetupSeats from "./components/SetupSeats.jsx";
@@ -11,7 +11,10 @@ import DayPanel, { dayDecorations } from "./components/DayPanel.jsx";
 import GrimoireList from "./components/GrimoireList.jsx";
 import { AlertsDialog, PlayerDialog, ShowCard } from "./components/Overlays.jsx";
 import TimerCard, { fmt, useTimerTicker } from "./components/Timer.jsx";
-import { SCRIPTS, TEAMS } from "./data/roles.js";
+import GameOver, { FinishGameForm } from "./components/GameOver.jsx";
+import { NewGameForm } from "./components/NewGame.jsx";
+import { teamStyle } from "./components/ui.jsx";
+import { SCRIPTS } from "./data/roles.js";
 
 export default function App() {
   const { state } = useStore();
@@ -30,7 +33,7 @@ export default function App() {
 
   return (
     <div className="min-h-dvh bg-paper text-ink">
-      {timerFullscreen ? (
+      {timerFullscreen && state.phase === "game" ? (
         <div className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4 py-8">
           <div className="w-full max-w-3xl">
             <h2 className="mb-4 text-center text-3xl font-black">
@@ -61,6 +64,7 @@ export default function App() {
             {state.phase === "seats" && <SetupSeats settings={settings} setSettings={setSettings} />}
             {state.phase === "roles" && <SetupRoles settings={settings} onNewGame={() => setConfirm(true)} />}
             {state.phase === "game" && <Game settings={settings} ticker={ticker} onEnterTimerFullscreen={() => setTimerFullscreen(true)} />}
+            {state.phase === "end" && <GameOver />}
           </main>
           <AlertsDialog />
         </>
@@ -72,7 +76,8 @@ export default function App() {
 // ---------------------------------------------------------------------------
 
 function Header({ settings, setSettings, ticker, confirm, setConfirm }) {
-  const { state, dispatch } = useStore();
+  const { state } = useStore();
+  const [finishing, setFinishing] = useState(false);
   const inGame = state.phase === "game";
 
   return (
@@ -101,47 +106,22 @@ function Header({ settings, setSettings, ticker, confirm, setConfirm }) {
         <Button size="icon" variant="secondary" className="size-9" aria-label="Modo oscuro" onClick={() => setSettings({ ...settings, dark: !settings.dark })}>
           {settings.dark ? <Sun /> : <Moon />}
         </Button>
+        {inGame && (
+          <Button size="sm" variant="secondary" onClick={() => setFinishing(true)}>
+            <Flag /> Terminar
+          </Button>
+        )}
         <Button size="sm" variant="pink" onClick={() => setConfirm(true)}>
           <RefreshCcw /> Nueva partida
         </Button>
       </div>
 
-      <Dialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title="¿Empezar una nueva partida?"
-        footer={
-          <div className="flex w-full justify-center gap-2">
-            <Button variant="secondary" onClick={() => setConfirm(false)}>
-              Cancelar
-            </Button>
-            <Button
-              disabled={!state.players.length}
-              onClick={() => {
-                dispatch({ type: "NEW_GAME", keepPlayers: true });
-                setConfirm(false);
-              }}
-            >
-              Misma ronda
-            </Button>
-            <Button
-              variant="pink"
-              onClick={() => {
-                dispatch({ type: "NEW_GAME", keepPlayers: false });
-                setConfirm(false);
-              }}
-            >
-              Borrar todo
-            </Button>
-          </div>
-        }
-      >
-        <p className="text-sm">
-          <b>Misma ronda</b> conserva los nombres de los jugadores y el orden de asientos (después podés reacomodarlos).
-          <br />
-          <br />
-          <b>Borrar todo</b> vuelve a cargar la ronda desde cero.
-        </p>
+      {/* La key reinicia los formularios cada vez que se abren (con el guion y el ganador actuales). */}
+      <Dialog open={confirm} onOpenChange={setConfirm} title="¿Empezar una nueva partida?">
+        <NewGameForm key={String(confirm)} onDone={() => setConfirm(false)} onCancel={() => setConfirm(false)} />
+      </Dialog>
+      <Dialog open={finishing} onOpenChange={setFinishing} title="Terminar la partida" description="Se guardan las métricas y se puede exportar a CSV.">
+        <FinishGameForm key={String(finishing)} onClose={() => setFinishing(false)} />
       </Dialog>
     </header>
   );
@@ -188,11 +168,16 @@ function Game({ settings, ticker, onEnterTimerFullscreen }) {
           tone={winner.team === "bien" ? "success" : "danger"}
           title={winner.team === "bien" ? "¡Gana el equipo del Bien!" : "¡Gana el equipo del Mal!"}
           action={
-            state.winner && (
-              <Button size="sm" variant="secondary" onClick={() => dispatch({ type: "SET_WINNER", winner: null })}>
-                Deshacer / seguir jugando
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => dispatch({ type: "FINISH_GAME", team: winner.team, reason: winner.reason })}>
+                <Flag /> Terminar y ver métricas
               </Button>
-            )
+              {state.winner && (
+                <Button size="sm" variant="secondary" onClick={() => dispatch({ type: "SET_WINNER", winner: null })}>
+                  Deshacer / seguir jugando
+                </Button>
+              )}
+            </div>
           }
         >
           {winner.reason}
@@ -221,8 +206,8 @@ function Game({ settings, ticker, onEnterTimerFullscreen }) {
               {alive.length} vivos · {state.players.length - alive.length} muertos
             </div>
             <div className="mt-1 flex gap-1.5">
-              <Badge style={{ backgroundColor: TEAMS.civil.color, color: "#171717" }}>Bien {alive.length - evilAlive}</Badge>
-              <Badge style={{ backgroundColor: TEAMS.minion.color, color: "#171717" }}>Mal {evilAlive}</Badge>
+              <Badge style={teamStyle("civil")}>Bien {alive.length - evilAlive}</Badge>
+              <Badge style={teamStyle("minion")}>Mal {evilAlive}</Badge>
             </div>
             {picker && <div className="mt-2 text-xs font-semibold">Tocá un asiento para elegir</div>}
           </SeatCircle>

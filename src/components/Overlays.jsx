@@ -1,10 +1,10 @@
 import { useEffect } from "react";
 import { Alert, Badge, Button, Dialog, Input, Switch, Textarea } from "@streamuilib/react";
-import { causeLabel, useStore } from "../state/store.jsx";
+import { useStore } from "../state/store.jsx";
 import { ROLES, TEAMS, rolesOfTeam, scriptRoleIds } from "../data/roles.js";
-import { byId, holdersOf, isEvil, isGood, isRedHerring, scriptOf, teamOf } from "../state/logic.js";
+import { byId, causeLabel, holdersOf, isEvil, isGood, isRedHerring, scriptOf, teamOf } from "../state/logic.js";
 import { drunkSourceLabel } from "../state/bmr.js";
-import { RoleSelect, TeamBadge } from "./ui.jsx";
+import { RoleSelect, TeamBadge, teamStyle } from "./ui.jsx";
 
 /** Pantalla completa con letra grande para mostrarle info a un jugador de noche. */
 export function ShowCard({ content, onClose }) {
@@ -91,7 +91,7 @@ export function PlayerDialog({ playerId, onClose }) {
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           {role && <TeamBadge team={role.team} />}
-          {role && <Badge style={{ backgroundColor: isEvil(p) ? TEAMS.minion.color : TEAMS.civil.color }}>{isEvil(p) ? "Equipo del Mal" : "Equipo del Bien"}</Badge>}
+          {role && <Badge style={teamStyle(isEvil(p) ? "minion" : "civil")}>{isEvil(p) ? "Equipo del Mal" : "Equipo del Bien"}</Badge>}
           {p.formerRole && <Badge tone="paper">antes: {ROLES[p.formerRole].name}</Badge>}
           {!p.alive && <Badge tone="paper">{p.fakeDead ? "🧟 cuenta como muerto (Zombuul)" : `💀 ${causeLabel(p.death?.cause ?? "manual")}`}</Badge>}
           {(p.drunk ?? []).map((d) => (

@@ -5,7 +5,7 @@ App solo front-end (React + Vite + [StreamUI](https://streamui.org) / Tailwind v
 - **Trouble Brewing + Buchón - Mayordomo (versión del grupo):** Trouble Brewing con el Buchón y sin el Mayordomo.
 - **Bad Moon Rising:** los 25 roles del guion oficial ([wiki](https://wiki.bloodontheclocktower.com/Bad_Moon_Rising)), con nombres en español.
 
-El guion se elige en el primer paso. Las partidas guardadas antes de que existiera Bad Moon Rising se abren como Trouble Brewing.
+El guion se elige en el primer paso, al empezar una nueva partida o en la pantalla del final. Las partidas guardadas antes de que existiera Bad Moon Rising se abren como Trouble Brewing.
 
 ## Uso
 
@@ -102,6 +102,17 @@ La nominación y la votación se hacen en la mesa, sin la app. La app solo regis
 - Tarjetas para el **Chismoso** (marcar si dijo algo verdadero), el **Hijo de la Luna** (a quién eligió al morir) y el **Hojalatero** (matarlo cuando quieras).
 - En la ficha de cada jugador podés cambiar a mano el alineamiento, la borrachera y si ya usó su habilidad.
 
+## Fin de la partida
+
+- Cuando la app detecta un ganador, el aviso tiene el botón "Terminar y ver métricas". Para terminar a mano (por ejemplo, si el grupo decide cortar), está el botón **🏁 Terminar** del encabezado: elegís qué equipo ganó y el motivo.
+- La pantalla del final muestra el resultado, la duración, los días y noches jugados, los sobrevivientes, las ejecuciones, cada jugador (rol inicial y final, equipo, si ganó y cómo terminó), cuánto duró cada noche y cada día, y las muertes en orden.
+- **Exportar a CSV:** una fila por jugador, con los datos de la partida repetidos en cada fila para poder filtrar y agrupar en Excel o Google Sheets. Está en UTF-8 con BOM y separado por comas (si Excel lo abre todo en una columna, usá Datos → Desde texto/CSV). Columnas:
+  - Partida: `partida_id`, `guion`, `inicio`, `fin`, `duracion_min`, `duracion_noches_min`, `duracion_dias_min`, `jugadores`, `noches`, `dias`, `ejecuciones`, `equipo_ganador`, `motivo_fin`.
+  - Jugador: `asiento`, `jugador`, `rol_inicial`, `tipo_inicial`, `rol_final`, `tipo_final`, `creia_ser` (Borracho y Lunático), `equipo_inicial`, `equipo_final`, `gano` (1/0), `vivo_al_final` (1/0), `murio_en` (p. ej. «Noche 2»), `causa_muerte`, `ejecutado_dia`.
+- Las partidas terminadas quedan en un historial del navegador (las últimas 200), aparte de la partida en curso: "Exportar historial" las baja todas en un mismo CSV. "Nueva partida" no lo borra; para vaciarlo está "Borrar historial…".
+- "Volver a la partida" la reabre si la terminaste por error (y la saca del historial hasta que la vuelvas a terminar).
+- Desde la misma pantalla se empieza la próxima partida, eligiendo el guion.
+
 ## En cualquier momento
 
 - Colores por tipo de rol (Civil, Forastero, Minion, Demonio) e íconos de estado (envenenado, borracho, falso positivo, protegido…) alrededor de cada asiento.
@@ -109,7 +120,7 @@ La nominación y la votación se hacen en la mesa, sin la app. La app solo regis
 - Pestañas de Grimorio (lista con cambios rápidos) e Historial.
 - Modo oscuro.
 - La partida se guarda en el navegador (`localStorage`) con cada cambio, así que un F5 no pierde nada. También se sincroniza entre pestañas.
-- "Nueva partida" pregunta si mantener la misma ronda con roles nuevos o borrar todo.
+- "Nueva partida" pregunta el guion de la próxima partida y si mantener la misma ronda con roles nuevos o borrar todo. Si la partida en curso no se terminó, avisa que no va a quedar en el historial.
 
 ## Decisiones de diseño
 
