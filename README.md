@@ -1,6 +1,11 @@
 # Sangre en la Torre del Reloj · Asistente del Moderador
 
-App solo front-end (React + Vite + [StreamUI](https://streamui.org) / Tailwind v4) para moderar partidas con los roles de `Roles.pdf`. No se usan roles extra.
+App solo front-end (React + Vite + [StreamUI](https://streamui.org) / Tailwind v4) para moderar partidas. Tiene dos guiones:
+
+- **Trouble Brewing (versión del grupo):** los roles de `Roles.pdf`, sin roles extra.
+- **Bad Moon Rising:** los 25 roles del guion oficial ([wiki](https://wiki.bloodontheclocktower.com/Bad_Moon_Rising)), con nombres en español.
+
+El guion se elige en el primer paso. Las partidas guardadas antes de que existiera Bad Moon Rising se abren como Trouble Brewing.
 
 ## Uso
 
@@ -47,10 +52,10 @@ Cómo funciona: `public/sw.js` (service worker, solo activo en el build publicad
 
 ## Preparación
 
-1. **Ronda:** cargás los nombres uno por uno o pegás una lista. Los asientos forman un círculo y se reordenan arrastrando, con mouse o con el dedo. Podés elegir si al soltar se intercambian o se inserta el jugador.
-2. **Bolsa:** elegís los roles de la bolsa, o usás "Bolsa al azar". Se controla contra la tabla de `Reglas.pdf`, y el Barón suma 2 forasteros y resta 2 civiles. Si hay Borracho, elegís qué ficha de civil va a sacar.
+1. **Ronda:** elegís el guion (Trouble Brewing o Bad Moon Rising; cambiarlo vacía la bolsa) y cargás los nombres uno por uno o pegás una lista. Los asientos forman un círculo y se reordenan arrastrando, con mouse o con el dedo. Podés elegir si al soltar se intercambian o se inserta el jugador.
+2. **Bolsa:** elegís los roles de la bolsa, o usás "Bolsa al azar". Se controla contra la tabla de `Reglas.pdf`. En TB el Barón suma 2 forasteros y resta 2 civiles, y si hay Borracho elegís qué ficha de civil va a sacar. En BMR el Padrino suma o resta 1 forastero (se aceptan las dos opciones) y el Lunático saca una ficha del Demonio que está en la bolsa.
 3. **Asignar:** recorrés la ronda en orden y tocás la ficha que sacó cada jugador. Pasa sola al siguiente asiento.
-4. **Preparar:** se elige el falso positivo de la Adivina, los 3 roles falsos para el Demonio y, si hay Buchón, los 3 roles para los Minions. Todo tiene un botón para sugerir al azar.
+4. **Preparar:** se elige el falso positivo de la Adivina, los 3 roles falsos para el Demonio, los 3 roles para los Minions si hay Buchón y el nieto si hay Abuela (BMR). Todo tiene un botón para sugerir al azar.
 
 ## Noche
 
@@ -62,6 +67,19 @@ Cómo funciona: `public/sw.js` (service worker, solo activo en el build publicad
 - El botón "Mostrar al jugador" abre la pantalla completa en negro con letra gigante.
 - Se avanza con ← y →.
 
+### Noche en Bad Moon Rising
+
+- Usa el orden oficial de la noche (datos de [bra1n/townsquare](https://github.com/bra1n/townsquare)).
+- **Muertes con protecciones:** cada vez que alguien podría morir, la app revisa al Marinero sobrio, a los vecinos de la Señora del Té, a los protegidos del Posadero, al Bufón (1ª muerte) y al Zombuul (1ª muerte: sigue vivo pero cuenta como muerto). El Asesino ignora todas las protecciones. La app sugiere el resultado y vos confirmás, o elegís el otro. Cada resultado se puede deshacer.
+- **Borrachera temporal:** la del Marinero, el Posadero y el Matón dura hasta el atardecer, la del Cortesano 3 noches y 3 días, y la del Juglar hasta el atardecer de mañana. Se termina sola. La del Cortesano se suspende mientras el Cortesano esté borracho, envenenado o muerto.
+- **Matón:** el 1er jugador que lo elige cada noche queda borracho y el Matón pasa a su alineamiento (la app avisa si hay que despertarlo).
+- **Demonios:** el Zombuul solo despierta si ese día no murió nadie. El Pukka envenena, y el envenenado anterior muere a la noche siguiente. El Shabaloth mata a 2 y puede regurgitar a un muerto de la noche anterior. El Po, si no eligió a nadie, la próxima vez elige a 3. Si el Exorcista elige al Demonio, este no actúa (pero el veneno del Pukka igual mata).
+- **Lunático:** la 1ª noche se lo despierta como Demonio, con «Minions» y roles falsos. Las otras noches elige como el Demonio que cree ser, y sus elecciones se le muestran al Demonio real.
+- **Padrino, Chismoso, Hijo de la Luna, Hojalatero:** sus pasos aparecen solo cuando corresponde (murió un Forastero de día, el Chismoso dijo algo verdadero, el Hijo de la Luna eligió a alguien, o vos querés matar al Hojalatero).
+- **Mucama:** cuenta quién se despertó por su propia habilidad a medida que avanzás por los pasos.
+- **Abuela:** si el Demonio mata a su nieto, ella muere sola.
+- La sobriedad de quien actúa se fija con su 1ª elección del paso: corregir un toque equivocado no la cambia.
+
 ## Día
 
 La nominación y la votación se hacen en la mesa, sin la app. La app solo registra el resultado.
@@ -72,6 +90,15 @@ La nominación y la votación se hacen en la mesa, sin la app. La app solo regis
 - **Cazador:** elegís a quién dispara y la app resuelve.
 - Timer configurable en minutos, con alarma al terminar. Sigue corriendo aunque recargues la página.
 - Alertas automáticas para Santo, Torpe, Alcalde, Mujer Escarlata y las condiciones de victoria.
+- También se puede ejecutar a un jugador muerto ("Mostrar muertos"): cuenta como ejecución, pero no muere de nuevo.
+
+### Día en Bad Moon Rising
+
+- Antes de confirmar una ejecución, la app avisa si el jugador no muere (Abogado del Diablo, Señora del Té, Marinero, Bufón) o si podés salvarlo por la Pacifista. Si sobrevive, te recuerda anunciar «fue ejecutado, pero no muere» sin decir por qué.
+- **Juglar:** si muere ejecutado un Minion, todos los demás quedan borrachos hasta el atardecer de mañana.
+- **Mente Maestra:** si ejecutan al Demonio, la partida sigue un día más. Ese día, si ejecutan a alguien, pierde su equipo, y si no hay ejecución gana el Bien.
+- Tarjetas para el **Chismoso** (marcar si dijo algo verdadero), el **Hijo de la Luna** (a quién eligió al morir) y el **Hojalatero** (matarlo cuando quieras).
+- En la ficha de cada jugador podés cambiar a mano el alineamiento, la borrachera y si ya usó su habilidad.
 
 ## En cualquier momento
 
@@ -86,6 +113,8 @@ La nominación y la votación se hacen en la mesa, sin la app. La app solo regis
 
 - Con 5 o 6 jugadores, la regla oficial omite que Minions y Demonio se conozcan. Los PDFs no dicen nada, así que el paso queda activo y aparece una nota para que el Moderador decida.
 - La tabla llega a 15 jugadores. Si son más, los extras se cuentan como civiles y la app avisa.
+- BMR: la wiki no tiene traducción oficial al español, así que los nombres de los roles son propios (Abuela, Marinero, Mucama…). Los demonios conservan su nombre.
+- BMR: las decisiones que el reglamento deja al Moderador (Pacifista, Hojalatero, regurgitar con el Shabaloth, a quién emborracha el Marinero o el Posadero) se sugieren, pero las confirmás vos.
 
 ## Dependencias
 

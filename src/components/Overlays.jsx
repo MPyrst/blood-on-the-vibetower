@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import { Alert, Badge, Button, Dialog, Input, Switch, Textarea } from "@streamuilib/react";
-import { useStore } from "../state/store.jsx";
-import { ROLES, rolesOfTeam } from "../data/roles.js";
-import { byId, isEvil, isGood } from "../state/logic.js";
+import { causeLabel, useStore } from "../state/store.jsx";
+import { ROLES, TEAMS, rolesOfTeam, scriptRoleIds } from "../data/roles.js";
+import { byId, holdersOf, isEvil, isGood, scriptOf, teamOf } from "../state/logic.js";
+import { drunkSourceLabel } from "../state/bmr.js";
 import { RoleSelect, TeamBadge } from "./ui.jsx";
 
 /** Pantalla completa con letra grande para mostrarle info a un jugador de noche. */
@@ -79,7 +80,11 @@ export function PlayerDialog({ playerId, onClose }) {
   if (!p) return null;
   const seat = state.players.indexOf(p) + 1;
   const role = p.role ? ROLES[p.role] : null;
-  const civils = rolesOfTeam("civil");
+  const script = scriptOf(state);
+  const bmr = script === "bmr";
+  const civils = rolesOfTeam("civil", script);
+  const demons = rolesOfTeam("demonio", script);
+  const defaultGood = p.role ? TEAMS[teamOf(p)].good : true;
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={`${seat}. ${p.name}`} description={role ? role.ability : "Sin rol asignado"}>
@@ -88,7 +93,13 @@ export function PlayerDialog({ playerId, onClose }) {
           {role && <TeamBadge team={role.team} />}
           {role && <Badge tone={isGood(p) ? "blue" : "pink"}>{isEvil(p) ? "Malvado" : "Bueno"}</Badge>}
           {p.formerRole && <Badge tone="paper">antes: {ROLES[p.formerRole].name}</Badge>}
-          {!p.alive && <Badge tone="paper">💀 {p.death?.cause ?? "muerto"}</Badge>}
+          {!p.alive && <Badge tone="paper">{p.fakeDead ? "🧟 cuenta como muerto (Zombuul)" : `💀 ${causeLabel(p.death?.cause ?? "manual")}`}</Badge>}
+          {(p.drunk ?? []).map((d) => (
+            <Badge key={d.source} tone="violet">
+              🍺 {drunkSourceLabel(d.source)}
+              {d.until ? ` (hasta noche ${d.until})` : ""}
+            </Badge>
+          ))}
         </div>
 
         <label className="flex flex-col gap-1 text-sm font-semibold">
@@ -99,12 +110,17 @@ export function PlayerDialog({ playerId, onClose }) {
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm font-semibold">
             Rol
-            <RoleSelect label="Rol" value={p.role} onChange={(v) => dispatch({ type: "CHANGE_ROLE", id: p.id, roleId: v })} />
+            <RoleSelect label="Rol" roles={scriptRoleIds(script)} value={p.role} onChange={(v) => dispatch({ type: "CHANGE_ROLE", id: p.id, roleId: v })} />
           </label>
-          {p.role === "borracho" && (
+          {["borracho", "lunatic"].includes(p.role) && (
             <label className="flex flex-col gap-1 text-sm font-semibold">
               Cree que es
-              <RoleSelect label="Cree que es" roles={civils} value={p.drunkAs} onChange={(v) => dispatch({ type: "SET_DRUNK_AS", id: p.id, roleId: v })} />
+              <RoleSelect
+                label="Cree que es"
+                roles={p.role === "lunatic" ? demons : civils}
+                value={p.drunkAs}
+                onChange={(v) => dispatch({ type: "SET_DRUNK_AS", id: p.id, roleId: v })}
+              />
             </label>
           )}
         </div>
@@ -113,7 +129,41 @@ export function PlayerDialog({ playerId, onClose }) {
           <Toggle id="sw-alive" label="Vivo" checked={p.alive} onChange={() => dispatch({ type: "TOGGLE_ALIVE", id: p.id })} />
           <Toggle id="sw-poison" label="🧪 Envenenado" checked={p.poisoned} onChange={() => dispatch({ type: "TOGGLE_POISON", id: p.id })} />
           {!p.alive && <Toggle id="sw-vote" label="🗳️ Le queda su voto de muerto" checked={p.deadVote} onChange={() => dispatch({ type: "TOGGLE_DEAD_VOTE", id: p.id })} />}
-          {p.role !== "diablillo" && (
+          {bmr && (
+            <>
+              <Toggle
+                id="sw-drunk"
+                label="🍺 Borracho (manual, hasta que lo saques)"
+                checked={(p.drunk ?? []).some((d) => d.source === "manual")}
+                onChange={() => dispatch({ type: "TOGGLE_DRUNK", id: p.id })}
+              />
+              {(p.drunk ?? []).some((d) => d.source !== "manual") && (
+                <button
+                  type="button"
+                  className="cursor-pointer self-start text-xs underline"
+                  onClick={() => (p.drunk ?? []).forEach((d) => dispatch({ type: "DRUNK_REMOVE", id: p.id, source: d.source }))}
+                >
+                  Quitar todas las borracheras
+                </button>
+              )}
+              <Toggle
+                id="sw-evil"
+                label={`😈 Malvado${p.alignment && (p.alignment === "good") !== defaultGood ? " (cambió de alineamiento)" : ""}`}
+                checked={isEvil(p)}
+                onChange={(v) => dispatch({ type: "SET_ALIGNMENT", id: p.id, alignment: v === defaultGood ? (v ? "evil" : "good") : null })}
+              />
+              <Toggle id="sw-spent" label="⛔ Ya usó su habilidad" checked={!!p.spent} onChange={(v) => dispatch({ type: "SPEND", id: p.id, value: v })} />
+              {holdersOf(state, "grandmother").length > 0 && (
+                <Toggle
+                  id="sw-gc"
+                  label="👶 Nieto de la Abuela"
+                  checked={state.grandchild === p.id}
+                  onChange={(v) => dispatch({ type: "SET", key: "grandchild", value: v ? p.id : null })}
+                />
+              )}
+            </>
+          )}
+          {!bmr && p.role !== "diablillo" && (
             <Toggle
               id="sw-rh"
               label="🎯 Falso positivo de la Adivina"

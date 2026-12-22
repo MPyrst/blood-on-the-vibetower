@@ -3,6 +3,7 @@ import { Alert, Badge, Button, Dialog, Tabs, cn } from "@streamuilib/react";
 import { Eye, EyeOff, Moon, RefreshCcw, Sun } from "lucide-react";
 import { useStore, loadSettings, saveSettings } from "./state/store.jsx";
 import { alivePlayers, isEvil, phaseLabel, winCheck } from "./state/logic.js";
+import { DEFAULT_SCRIPT, SCRIPTS } from "./data/roles.js";
 import SetupSeats from "./components/SetupSeats.jsx";
 import SetupRoles from "./components/SetupRoles.jsx";
 import SeatCircle from "./components/SeatCircle.jsx";
@@ -54,7 +55,9 @@ function Header({ settings, setSettings, ticker }) {
           </span>
           <div className="leading-tight">
             <h1 className="text-base font-black sm:text-lg">Sangre en la Torre del Reloj</h1>
-            <div className="text-xs text-ink-muted">Asistente del Moderador</div>
+            <div className="text-xs text-ink-muted">
+              Asistente del Moderador · {SCRIPTS[state.script ?? DEFAULT_SCRIPT].icon} {SCRIPTS[state.script ?? DEFAULT_SCRIPT].name}
+            </div>
           </div>
           <Badge tone={!inGame ? "paper" : state.isNight ? "violet" : "orange"} className="ml-2">
             {state.isNight && inGame ? "🌙 " : inGame ? "☀️ " : ""}

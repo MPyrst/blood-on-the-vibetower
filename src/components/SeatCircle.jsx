@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@streamuilib/react";
 import { ROLES } from "../data/roles.js";
 import { isEvil, isGood } from "../state/logic.js";
+import { statusMarks } from "../state/bmr.js";
 
 /**
  * Ronda de jugadores en círculo con drag & drop (mouse y táctil).
@@ -174,7 +175,7 @@ export default function SeatCircle({
             )}
             {showRoles && role && (
               <span className="leading-none" style={{ fontSize: token * 0.26 }} aria-hidden>
-                {p.alive ? role.icon : "💀"}
+                {p.alive ? role.icon : p.fakeDead ? "🧟" : "💀"}
               </span>
             )}
             {!showRoles && !p.alive && (
@@ -191,7 +192,7 @@ export default function SeatCircle({
             {showRoles && role && (
               <span className="w-full truncate leading-tight text-ink-muted" style={{ fontSize: Math.max(9, token * 0.11) }}>
                 {role.name}
-                {p.role === "borracho" && p.drunkAs ? ` (${ROLES[p.drunkAs].name})` : ""}
+                {["borracho", "lunatic"].includes(p.role) && p.drunkAs ? ` (${ROLES[p.drunkAs].name})` : ""}
               </span>
             )}
             <StatusRow p={p} state={state} showRoles={showRoles} extra={marks[p.id]} size={token} />
@@ -205,11 +206,7 @@ export default function SeatCircle({
 function StatusRow({ p, state, showRoles, extra = [], size }) {
   const items = [];
   if (!p.alive) items.push(p.deadVote ? ["🗳️", "Tiene su voto de muerto"] : ["🚫", "Ya usó su voto de muerto"]);
-  if (showRoles) {
-    if (p.poisoned) items.push(["🧪", "Envenenado"]);
-    if (p.role === "borracho") items.push(["🍺", "Borracho"]);
-    if (state.redHerring === p.id) items.push(["🎯", "Falso positivo de la Adivina"]);
-  }
+  items.push(...statusMarks(state, p, showRoles));
   for (const e of extra) items.push(e);
   if (!items.length) return null;
   return (

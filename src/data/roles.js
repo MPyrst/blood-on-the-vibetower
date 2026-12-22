@@ -1,4 +1,5 @@
-// Roles de Roles.pdf (Trouble Brewing, versión del grupo). No hay roles extra.
+// Roles de Roles.pdf (Trouble Brewing, versión del grupo) y de Bad Moon Rising.
+import { BMR_FIRST_NIGHT, BMR_OTHER_NIGHTS, BMR_ROLES } from "./rolesBmr.js";
 
 export const TEAMS = {
   civil: { label: "Civil", plural: "Civiles", good: true, tone: "blue" },
@@ -9,7 +10,7 @@ export const TEAMS = {
 
 export const TEAM_ORDER = ["civil", "forastero", "minion", "demonio"];
 
-export const ROLES = {
+const TB_ROLES = {
   // ---------- CIVILES ----------
   chef: {
     name: "Chef",
@@ -167,9 +168,65 @@ export const ROLES = {
   },
 };
 
+const TB_FIRST_NIGHT = [
+  "_dusk",
+  "_minions",
+  "_demon",
+  "envenenador",
+  "lavandera",
+  "bibliotecario",
+  "investigador",
+  "chef",
+  "empatica",
+  "adivina",
+  "espia",
+  "_dawn",
+];
+
+const TB_OTHER_NIGHTS = [
+  "_dusk",
+  "envenenador",
+  "monje",
+  "_newdemon",
+  "diablillo",
+  "criador",
+  "empatica",
+  "adivina",
+  "sepulturero",
+  "espia",
+  "_dawn",
+];
+
+/** Guiones disponibles. "tb" es el valor por defecto (partidas guardadas antes de BMR). */
+export const SCRIPTS = {
+  tb: {
+    name: "Trouble Brewing",
+    subtitle: "Versión del grupo (con Buchón y Torpe)",
+    icon: "🍺",
+    firstNight: TB_FIRST_NIGHT,
+    otherNights: TB_OTHER_NIGHTS,
+  },
+  bmr: {
+    name: "Bad Moon Rising",
+    subtitle: "Muertes, protecciones y demonios raros",
+    icon: "🌕",
+    firstNight: BMR_FIRST_NIGHT,
+    otherNights: BMR_OTHER_NIGHTS,
+  },
+};
+export const SCRIPT_IDS = Object.keys(SCRIPTS);
+export const DEFAULT_SCRIPT = "tb";
+
+const tag = (roles, script) => Object.fromEntries(Object.entries(roles).map(([id, r]) => [id, { ...r, script }]));
+
+export const ROLES = { ...tag(TB_ROLES, "tb"), ...tag(BMR_ROLES, "bmr") };
+
 export const ROLE_IDS = Object.keys(ROLES);
 
-export const rolesOfTeam = (team) => ROLE_IDS.filter((id) => ROLES[id].team === team);
+/** Roles de un guion (por defecto, Trouble Brewing). */
+export const scriptRoleIds = (script = DEFAULT_SCRIPT) => ROLE_IDS.filter((id) => ROLES[id].script === (script ?? DEFAULT_SCRIPT));
+
+export const rolesOfTeam = (team, script = DEFAULT_SCRIPT) => scriptRoleIds(script).filter((id) => ROLES[id].team === team);
 
 /** Tabla de distribución de Reglas.pdf. */
 const TABLE = {
@@ -200,4 +257,19 @@ export function distribution(count, withBaron = false) {
     forastero += 2;
   }
   return { civil, forastero, minion, demonio };
+}
+
+/**
+ * Distribuciones válidas para una bolsa según su guion.
+ * TB: el Barón suma 2 forasteros. BMR: el Padrino suma o resta 1 forastero (a elección del Moderador).
+ */
+export function distributionsFor(count, bag = [], script = DEFAULT_SCRIPT) {
+  if (count < MIN_PLAYERS) return [];
+  if (script !== "bmr") return [distribution(count, bag.includes("baron"))];
+  const base = distribution(count);
+  if (!bag.includes("godfather")) return [base];
+  const options = [];
+  if (base.forastero > 0) options.push({ ...base, civil: base.civil + 1, forastero: base.forastero - 1 });
+  options.push({ ...base, civil: base.civil - 1, forastero: base.forastero + 1 });
+  return options;
 }

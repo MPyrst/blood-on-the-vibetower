@@ -1,8 +1,8 @@
 import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@streamuilib/react";
 import { ArrowLeft, ArrowRight, Dices, Eraser, Play, Shuffle, Undo2 } from "lucide-react";
 import { useStore } from "../state/store.jsx";
-import { ROLES, distribution, rolesOfTeam } from "../data/roles.js";
-import { goodRolesNotInPlay, holdersOf, inPlay, isGood, pick, shuffle } from "../state/logic.js";
+import { ROLES, SCRIPTS, distribution, distributionsFor, rolesOfTeam, scriptRoleIds } from "../data/roles.js";
+import { goodRolesNotInPlay, holdersOf, inPlay, isGood, pick, scriptOf, shuffle } from "../state/logic.js";
 import SeatCircle from "./SeatCircle.jsx";
 import { CountPill, PlayerSelect, RoleChip, RoleGrid, RoleSelect, TeamBadge } from "./ui.jsx";
 
@@ -41,22 +41,27 @@ export default function SetupRoles({ settings }) {
 function BagStep() {
   const { state, dispatch } = useStore();
   const n = state.players.length;
-  const hasBaron = state.bag.includes("baron");
-  const dist = distribution(n, hasBaron);
+  const script = scriptOf(state);
+  const bmr = script === "bmr";
   const counts = { civil: 0, forastero: 0, minion: 0, demonio: 0 };
   for (const r of state.bag) counts[ROLES[r].team]++;
-  const ok = Object.keys(counts).every((t) => counts[t] === dist[t]);
+  const dists = distributionsFor(n, state.bag, script);
+  const matches = (d) => Object.keys(counts).every((t) => counts[t] === d[t]);
+  const dist = dists.find(matches) ?? dists[0];
+  const ok = dists.some(matches);
   const needsDrunkToken = state.bag.includes("borracho") && !state.drunkToken;
-  const civilsNotInBag = rolesOfTeam("civil").filter((r) => !state.bag.includes(r));
+  const civilsNotInBag = rolesOfTeam("civil", script).filter((r) => !state.bag.includes(r));
+  const bagDemon = state.bag.find((r) => ROLES[r].team === "demonio");
 
   const randomBag = () => {
-    const minions = shuffle(rolesOfTeam("minion")).slice(0, distribution(n).minion);
-    const d = distribution(n, minions.includes("baron"));
-    const forasteros = shuffle(rolesOfTeam("forastero")).slice(0, d.forastero);
-    const civiles = shuffle(rolesOfTeam("civil")).slice(0, d.civil);
-    const bag = ["diablillo", ...minions, ...forasteros, ...civiles];
+    const minions = shuffle(rolesOfTeam("minion", script)).slice(0, distribution(n).minion);
+    const d = pick(distributionsFor(n, minions, script));
+    const forasteros = shuffle(rolesOfTeam("forastero", script)).slice(0, d.forastero);
+    const civiles = shuffle(rolesOfTeam("civil", script)).slice(0, d.civil);
+    const demon = pick(rolesOfTeam("demonio", script));
+    const bag = [demon, ...minions, ...forasteros, ...civiles];
     dispatch({ type: "SET", key: "bag", value: bag });
-    const free = rolesOfTeam("civil").filter((r) => !bag.includes(r));
+    const free = rolesOfTeam("civil", script).filter((r) => !bag.includes(r));
     dispatch({ type: "SET", key: "drunkToken", value: bag.includes("borracho") ? pick(free) : null });
   };
 
@@ -64,16 +69,26 @@ function BagStep() {
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
       <Card>
         <CardHeader>
-          <CardTitle as="h2">2 · Armar la bolsa de roles</CardTitle>
+          <CardTitle as="h2">2 · Armar la bolsa de roles · {SCRIPTS[script].name}</CardTitle>
           <CardDescription>
-            Elegí los {n} roles que van a la bolsa. Con el Barón se agregan 2 forasteros y se quitan 2 civiles.
+            Elegí los {n} roles que van a la bolsa.{" "}
+            {bmr
+              ? "Elegí 1 Demonio. Con el Padrino se agrega o se quita 1 forastero (vos elegís). El Lunático saca una ficha de Demonio."
+              : "Con el Barón se agregan 2 forasteros y se quitan 2 civiles."}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <RoleGrid
+            roles={scriptRoleIds(script)}
             isActive={(r) => state.bag.includes(r)}
             onPick={(r) => dispatch({ type: "BAG_TOGGLE", roleId: r })}
-            subFor={(r) => (r === "borracho" && state.drunkToken ? `como ${ROLES[state.drunkToken].name}` : null)}
+            subFor={(r) =>
+              r === "borracho" && state.drunkToken
+                ? `como ${ROLES[state.drunkToken].name}`
+                : r === "lunatic" && bagDemon
+                  ? `cree ser ${ROLES[bagDemon].name}`
+                  : null
+            }
           />
         </CardContent>
       </Card>
@@ -92,6 +107,7 @@ function BagStep() {
             </div>
             <div className="text-sm text-ink-muted">
               En la bolsa: {state.bag.length} / {n}
+              {dists.length > 1 && ` · Con el Padrino: ${dists.map((d) => d.forastero).join(" o ")} forasteros`}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="blue" size="sm" onClick={randomBag}>
@@ -125,12 +141,12 @@ function BagStep() {
           </Card>
         )}
 
-        {!state.bag.includes("diablillo") && state.bag.length > 0 && <Alert tone="warning">Falta el Diablillo en la bolsa.</Alert>}
+        {!bagDemon && state.bag.length > 0 && <Alert tone="warning">Falta el Demonio en la bolsa.</Alert>}
         {state.bag.length === n && !ok && <Alert tone="warning">La bolsa no coincide con la tabla. Podés seguir igual si es a propósito.</Alert>}
 
         <Button
           size="lg"
-          disabled={state.bag.length !== n || !state.bag.includes("diablillo") || needsDrunkToken}
+          disabled={state.bag.length !== n || !bagDemon || needsDrunkToken}
           onClick={() => dispatch({ type: "SET", key: "setupStep", value: "assign" })}
         >
           Siguiente: asignar <ArrowRight />
@@ -180,7 +196,7 @@ function AssignStep({ settings }) {
               <div className="flex items-center justify-between gap-2 border-2 border-ink bg-paper-raised p-2">
                 <span>
                   Tiene: <RoleChip roleId={current.role} />
-                  {current.role === "borracho" && current.drunkAs && <span className="text-sm"> (cree ser {ROLES[current.drunkAs].name})</span>}
+                  {["borracho", "lunatic"].includes(current.role) && current.drunkAs && <span className="text-sm"> (cree ser {ROLES[current.drunkAs].name})</span>}
                 </span>
                 <Button size="sm" variant="secondary" onClick={() => dispatch({ type: "UNASSIGN", playerId: current.id })}>
                   <Undo2 /> Quitar
@@ -192,7 +208,12 @@ function AssignStep({ settings }) {
               isActive={(r) => current?.role === r}
               isDisabled={(r) => owner(r) && owner(r).id !== current?.id}
               onPick={(r) => current && dispatch({ type: "ASSIGN", playerId: current.id, roleId: r })}
-              labelFor={(r) => (r === "borracho" && state.drunkToken ? `${ROLES[state.drunkToken].name} → Borracho` : ROLES[r].name)}
+              labelFor={(r) => {
+                if (r === "borracho" && state.drunkToken) return `${ROLES[state.drunkToken].name} → Borracho`;
+                const demon = state.bag.find((x) => ROLES[x].team === "demonio");
+                if (r === "lunatic" && demon) return `${ROLES[demon].name} → Lunático`;
+                return ROLES[r].name;
+              }}
               subFor={(r) => (owner(r) ? `✓ ${owner(r).name}` : null)}
             />
           </CardContent>
@@ -219,6 +240,8 @@ function ExtrasStep() {
   const notInPlay = goodRolesNotInPlay(state);
   const hasFT = holdersOf(state, "adivina").length > 0;
   const hasBuchon = inPlay(state, "buchon");
+  const grandmother = holdersOf(state, "grandmother")[0];
+  const grandchildCandidates = state.players.filter((p) => p.id !== grandmother?.id && isGood(p));
   const redHerringCandidates = state.players.filter((p) => p.role !== "diablillo" && isGood(p));
 
   const suggestBluffs = (key) => set(key, shuffle(notInPlay).slice(0, 3));
@@ -232,6 +255,7 @@ function ExtrasStep() {
   if (hasFT && !state.redHerring) missing.push("el falso positivo de la Adivina");
   if ((state.demonBluffs ?? []).filter(Boolean).length < 3) missing.push("los 3 roles para el Demonio");
   if (hasBuchon && (state.minionBluffs ?? []).filter(Boolean).length < 3) missing.push("los 3 roles del Buchón");
+  if (grandmother && !state.grandchild) missing.push("el nieto de la Abuela");
 
   const bluffEditor = (key, title, desc, tone) => (
     <Card tone={tone}>
@@ -280,6 +304,27 @@ function ExtrasStep() {
             </CardContent>
           </Card>
         )}
+        {grandmother && (
+          <Card tone="blue">
+            <CardHeader>
+              <CardTitle>👵 Nieto de la Abuela</CardTitle>
+              <CardDescription>Un jugador bueno (Civil o Forastero). La Abuela lo conoce desde la 1ª noche; si el Demonio lo mata, ella también muere.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex gap-2">
+              <PlayerSelect
+                state={state}
+                label="Nieto"
+                filter={(p) => grandchildCandidates.includes(p)}
+                value={state.grandchild}
+                onChange={(v) => set("grandchild", v)}
+                className="flex-1"
+              />
+              <Button size="icon" variant="secondary" aria-label="Elegir al azar" onClick={() => set("grandchild", pick(grandchildCandidates)?.id ?? null)}>
+                <Shuffle />
+              </Button>
+            </CardContent>
+          </Card>
+        )}
         {bluffEditor("demonBluffs", "😈 Roles para el Demonio", "3 roles buenos que NO están en juego. Se muestran al Demonio la 1ª noche para que se haga pasar.", "pink")}
         {hasBuchon &&
           bluffEditor("minionBluffs", "🗣️ Roles del Buchón (para Minions)", "3 roles buenos que no están en juego, que se informan a cada Minion la 1ª noche.", "orange")}
@@ -299,7 +344,7 @@ function ExtrasStep() {
                   </span>
                   <span className="flex items-center gap-2">
                     <RoleChip roleId={p.role} />
-                    {p.role === "borracho" && <span className="text-xs text-ink-muted">(cree: {ROLES[p.drunkAs]?.name ?? "?"})</span>}
+                    {["borracho", "lunatic"].includes(p.role) && <span className="text-xs text-ink-muted">(cree: {ROLES[p.drunkAs]?.name ?? "?"})</span>}
                     <TeamBadge team={ROLES[p.role]?.team} />
                   </span>
                 </li>

@@ -1,6 +1,19 @@
 import { createContext, useContext, useEffect, useReducer, useRef } from "react";
-import { ROLES } from "../data/roles.js";
-import { byId, isImpaired, teamOf, alivePlayers, shuffle } from "./logic.js";
+import { DEFAULT_SCRIPT, ROLES } from "../data/roles.js";
+import {
+  byId,
+  demonsOf,
+  holdersOf,
+  isAliveReally,
+  isDemon,
+  isGood,
+  isImpaired,
+  nightSteps,
+  teamOf,
+  alivePlayers,
+  shuffle,
+} from "./logic.js";
+import { deathCheck, exorcistBlocks } from "./bmr.js";
 
 // ---------------------------------------------------------------------------
 // Estado inicial
@@ -23,10 +36,16 @@ export const newPlayer = (name, id = uid()) => ({
   poisoned: false,
   notes: "",
   death: null,
+  // BMR
+  alignment: null, // "good" | "evil" si cambió (Matón)
+  drunk: [], // [{ source, until, by }] until = noche en cuyo atardecer se termina
+  spent: false, // ya usó su habilidad (Bufón, Cortesano, Profesor, Asesino, Zombuul)
+  fakeDead: false, // Zombuul: cuenta como muerto pero está vivo
 });
 
 export function initialState(timerMinutes = 5) {
   return {
+    script: DEFAULT_SCRIPT, // "tb" | "bmr"
     phase: "seats", // seats → roles → game
     setupStep: "bag", // bag → assign → extras
     players: [],
@@ -46,6 +65,14 @@ export function initialState(timerMinutes = 5) {
     virginUsed: false,
     slayerUsed: false,
     winner: null,
+    // BMR
+    grandchild: null,
+    pukkaTarget: null,
+    poCharged: false,
+    minstrel: null, // { until, by }
+    gossipTrue: null, // día en que el Chismoso dijo algo verdadero
+    moonchild: null, // { id, target, good, day }
+    mastermind: null, // { day } día en que se ejecutó al Demonio
     alerts: [],
     log: [],
     timer: { minutes: timerMinutes, endsAt: null, remaining: timerMinutes * 60000, firedAt: null },
@@ -73,17 +100,29 @@ const CAUSES = {
   cazador: "abatido por el Cazador",
   virgen: "ejecutado por la Virgen",
   starpass: "se mató a sí mismo (Diablillo)",
+  asesino: "asesinado por el Asesino",
+  padrino: "asesinado por el Padrino",
+  chismoso: "muerto por el Chismoso",
+  apostador: "perdió su apuesta (Apostador)",
+  hijoLuna: "elegido por el Hijo de la Luna",
+  hojalatero: "murió (Hojalatero)",
+  abuela: "murió junto a su nieto (Abuela)",
   manual: "marcado como muerto",
 };
+export const causeLabel = (c) => CAUSES[c] ?? c;
+
+const deathStamp = (s, cause, extra = {}) => ({ when: s.isNight ? "noche" : "dia", n: s.isNight ? s.night : s.day, cause, ...extra });
 
 function kill(s, id, cause = "manual") {
   const p = byId(s, id);
-  if (!p || !p.alive) return;
+  if (!p || !isAliveReally(p)) return;
   const aliveBefore = alivePlayers(s).length;
+  const wasFake = p.fakeDead;
   p.alive = false;
-  p.deadVote = true;
-  p.death = { when: s.isNight ? "noche" : "dia", n: s.isNight ? s.night : s.day, cause };
-  log(s, `💀 ${p.name} (${ROLES[p.role]?.name ?? "sin rol"}) — ${CAUSES[cause] ?? cause}`);
+  p.fakeDead = false;
+  if (!wasFake) p.deadVote = true;
+  p.death = deathStamp(s, cause);
+  log(s, `💀 ${p.name} (${ROLES[p.role]?.name ?? "sin rol"}) — ${CAUSES[cause] ?? cause}${wasFake ? " (esta vez muere de verdad)" : ""}`);
 
   if (cause === "ejecucion" || cause === "virgen") s.lastExecution = { id, day: s.day };
 
@@ -116,7 +155,7 @@ function kill(s, id, cause = "manual") {
   }
 
   if (p.role === "santo" && (cause === "ejecucion" || cause === "virgen")) {
-    if (isImpaired(p)) {
+    if (isImpaired(p, s)) {
       alert(s, "warning", "Santo ejecutado… pero envenenado", `${p.name} estaba envenenado: no pasa nada.`);
     } else {
       s.winner = { team: "mal", reason: `El Santo (${p.name}) fue ejecutado.` };
@@ -130,13 +169,141 @@ function kill(s, id, cause = "manual") {
       "warning",
       "Murió el Torpe",
       `${p.name} debe anunciar su rol y elegir un jugador vivo.` +
-        (isImpaired(p) ? " ⚠ Está envenenado: su habilidad no funciona." : ""),
+        (isImpaired(p, s) ? " ⚠ Está envenenado: su habilidad no funciona." : ""),
       [
         { label: "Eligió a un malvado → gana el Mal", variant: "pink", action: { type: "SET_WINNER", winner: { team: "mal", reason: `El Torpe (${p.name}) eligió a un malvado.` } } },
         { label: "Eligió a un bueno", variant: "secondary" },
       ],
     );
   }
+
+  afterDeathBmr(s, p, cause);
+}
+
+/** Efectos de BMR que se disparan cuando alguien muere. */
+function afterDeathBmr(s, p, cause) {
+  // El Pukka muerto deja de envenenar.
+  if (p.role === "pukka" && s.pukkaTarget) {
+    const t = byId(s, s.pukkaTarget);
+    if (t) t.poisoned = false;
+    s.pukkaTarget = null;
+    log(s, "🐍 El Pukka murió: se termina su veneno.");
+  }
+
+  // Abuela: si el Demonio mata a su nieto, ella también muere.
+  if (cause === "demonio" && s.grandchild === p.id) {
+    for (const gm of holdersOf(s, "grandmother").filter((x) => x.alive)) {
+      if (isImpaired(gm, s)) {
+        alert(s, "info", "Abuela borracha/envenenada", `El Demonio mató al nieto, pero ${gm.name} está borracha/envenenada: no muere.`);
+        continue;
+      }
+      const check = deathCheck(s, gm.id, "abuela");
+      if (check.effect === "none" || check.verdict === "survives") {
+        if (check.effect !== "none") applyDeath(s, gm.id, "abuela", check.effect);
+        alert(s, "info", "La Abuela no muere", `El Demonio mató al nieto de ${gm.name}. ${check.reason}`);
+      } else {
+        applyDeath(s, gm.id, "abuela", check.effect);
+        alert(s, "warning", "Murió la Abuela", `El Demonio mató a su nieto (${p.name}): ${gm.name} también muere.`);
+      }
+    }
+  }
+
+  // Juglar: un Minion muere ejecutado → todos los demás borrachos hasta el atardecer de mañana.
+  if (cause === "ejecucion" && teamOf(p) === "minion") {
+    const minstrel = holdersOf(s, "minstrel").find((x) => x.alive && x.id !== p.id);
+    if (minstrel && !isImpaired(minstrel, s)) {
+      s.minstrel = { until: s.day + 2, by: minstrel.id, day: s.day };
+      log(s, `🪕 Juglar: ejecutaron a un Minion. Todos menos ${minstrel.name} quedan borrachos hasta el atardecer de mañana.`);
+      alert(s, "warning", "🪕 ¡Todos borrachos! (Juglar)", `Ejecutaron a un Minion (${p.name}). Todos los jugadores, menos el Juglar, quedan borrachos hasta el atardecer de mañana (Noche ${s.day + 1} incluida).`);
+    } else if (minstrel) {
+      alert(s, "info", "Juglar borracho/envenenado", `Ejecutaron a un Minion, pero ${minstrel.name} está borracho/envenenado: no pasa nada.`);
+    }
+  }
+
+  // Mente Maestra: el Demonio muere ejecutado → se juega 1 día más.
+  if (cause === "ejecucion" && isDemon(p) && !s.mastermind && !s.winner) {
+    const otherDemonAlive = s.players.some((x) => x.id !== p.id && isDemon(x) && isAliveReally(x));
+    const mm = holdersOf(s, "mastermind").find((x) => x.alive);
+    if (!otherDemonAlive && mm) {
+      if (isImpaired(mm, s)) {
+        alert(s, "info", "Mente Maestra borracha/envenenada", `${mm.name} está borracha/envenenada: la partida termina normalmente.`);
+      } else {
+        s.mastermind = { day: s.day };
+        log(s, `🧠 Mente Maestra: el Demonio fue ejecutado. Se juega 1 día más.`);
+        alert(
+          s,
+          "danger",
+          "🧠 ¡La Mente Maestra sigue en juego!",
+          `No anuncies que terminó la partida: anunciá solo la muerte de ${p.name}. Se juega una noche y un día más. Si mañana ejecutan a alguien, su equipo pierde. Si no hay ejecución, gana el Bien.`,
+        );
+      }
+    }
+  }
+
+  // Hijo de la Luna: al enterarse de su muerte elige públicamente a un jugador vivo.
+  if (p.role === "moonchild") {
+    s.moonchild = { id: p.id, target: null, good: null, day: null };
+    alert(
+      s,
+      "info",
+      "🌙 Murió el Hijo de la Luna",
+      `Cuando ${p.name} se entere de que murió (${s.isNight ? "al amanecer" : "ahora"}), debe elegir públicamente a un jugador vivo. Registralo en el panel del día.`,
+    );
+  }
+}
+
+/** Aplica el resultado de un intento de muerte (ver deathCheck). */
+function applyDeath(s, id, cause, effect) {
+  const p = byId(s, id);
+  if (!p) return;
+  if (effect === "kill") return kill(s, id, cause);
+  if (effect === "fool") {
+    p.spent = true;
+    log(s, `🃏 ${p.name} (Bufón) no muere: pierde su habilidad.`);
+  } else if (effect === "zombuul") {
+    p.alive = false;
+    p.fakeDead = true;
+    p.spent = true;
+    p.deadVote = true;
+    p.death = deathStamp(s, cause, { fake: true });
+    log(s, `🧟 ${p.name} (Zombuul) "muere": sigue vivo pero cuenta como muerto.`);
+  } else {
+    log(s, `🛡️ ${p.name} sobrevive (${CAUSES[cause] ?? cause}).`);
+  }
+}
+
+function revive(s, id, text) {
+  const p = byId(s, id);
+  if (!p) return;
+  p.alive = true;
+  p.fakeDead = false;
+  p.death = null;
+  p.deadVote = true;
+  p.spent = false; // recupera su habilidad, incluso las de 1 vez por partida
+  if (text) log(s, text);
+}
+
+function addDrunk(s, id, source, until, by = null) {
+  const p = byId(s, id);
+  if (!p) return;
+  p.drunk = (p.drunk ?? []).filter((d) => d.source !== source);
+  p.drunk.push({ source, until, by });
+}
+function removeDrunk(s, id, source) {
+  const p = byId(s, id);
+  if (p) p.drunk = (p.drunk ?? []).filter((d) => d.source !== source);
+}
+
+function nightDataDraft(s, stepId) {
+  s.nights[s.night] ??= { step: 0, data: {} };
+  return (s.nights[s.night].data[stepId] ??= {});
+}
+
+/** Rol que cree tener quien saca la ficha (Borracho → civil; Lunático → el Demonio de la bolsa). */
+function believedToken(s, roleId) {
+  if (roleId === "borracho") return s.drunkToken;
+  if (roleId === "lunatic") return s.bag.find((r) => ROLES[r]?.team === "demonio") ?? demonsOf(s)[0]?.role ?? null;
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +353,24 @@ function reducer(state, action) {
       s[action.key] = action.value;
       return s;
 
+    case "SET_SCRIPT": {
+      if (s.phase === "game" || s.script === action.script) return state;
+      s.script = action.script;
+      s.bag = [];
+      s.drunkToken = null;
+      s.redHerring = null;
+      s.grandchild = null;
+      s.demonBluffs = [];
+      s.minionBluffs = [];
+      s.assignIndex = 0;
+      s.setupStep = "bag";
+      for (const p of s.players) {
+        p.role = null;
+        p.drunkAs = null;
+      }
+      return s;
+    }
+
     case "BAG_TOGGLE": {
       const i = s.bag.indexOf(action.roleId);
       if (i >= 0) {
@@ -204,7 +389,7 @@ function reducer(state, action) {
       }
       const p = byId(s, action.playerId);
       p.role = action.roleId;
-      p.drunkAs = action.roleId === "borracho" ? s.drunkToken : null;
+      p.drunkAs = believedToken(s, action.roleId);
       const idx = s.players.findIndex((x) => x.id === action.playerId);
       const n = s.players.length;
       let next = idx;
@@ -232,7 +417,7 @@ function reducer(state, action) {
       for (const p of s.players) {
         if (!p.role && left.length) {
           p.role = left.pop();
-          p.drunkAs = p.role === "borracho" ? s.drunkToken : null;
+          p.drunkAs = believedToken(s, p.role);
         }
       }
       return s;
@@ -250,10 +435,26 @@ function reducer(state, action) {
     }
 
     // ----- Noche -----
-    case "NIGHT_GOTO":
+    case "NIGHT_GOTO": {
       s.nights[s.night] ??= { step: 0, data: {} };
-      s.nights[s.night].step = action.step;
+      const night = s.nights[s.night];
+      // Para la Mucama: al avanzar, se registra quién se despertó por su propia habilidad.
+      if (action.step > night.step) {
+        const steps = nightSteps(state, s.night);
+        for (let i = night.step; i < Math.min(action.step, steps.length); i++) {
+          const st = steps[i];
+          if (!st?.active || !st.role || st.storyteller) continue;
+          if (isDemon({ role: st.role }) && exorcistBlocks(state, s.night)) continue; // lo despertó el Exorcista
+          night.woke ??= {};
+          night.woke[st.id] = st.holders.filter((id) => {
+            const p = byId(state, id);
+            return p && (isAliveReally(p) || (p.death?.when === "noche" && p.death?.n === s.night));
+          });
+        }
+      }
+      night.step = action.step;
       return s;
+    }
     case "NIGHT_DATA": {
       s.nights[s.night] ??= { step: 0, data: {} };
       const d = s.nights[s.night].data;
@@ -275,6 +476,160 @@ function reducer(state, action) {
     }
     case "KILL":
       kill(s, action.id, action.cause);
+      return s;
+
+    // ----- BMR: muertes con protecciones -----
+    case "RESOLVE_DEATH": {
+      const { id, cause, effect, stepId, key, text, after = {} } = action;
+      applyDeath(s, id, cause, effect);
+      if (after.spend) {
+        const sp = byId(s, after.spend);
+        if (sp) sp.spent = true;
+      }
+      if (after.unpoison) {
+        const up = byId(s, after.unpoison);
+        if (up && s.pukkaTarget !== up.id) up.poisoned = false;
+        if (after.clearPukka && s.pukkaTarget === after.unpoison) {
+          if (up) up.poisoned = false;
+          s.pukkaTarget = null;
+        }
+      }
+      if (after.clearMoonchild) s.moonchild = null;
+      if (stepId) nightDataDraft(s, stepId)[`res_${key}`] = { id, effect, text: text ?? null };
+      return s;
+    }
+    case "UNDO_DEATH": {
+      const { id, effect, stepId, key } = action;
+      const p = byId(s, id);
+      if (p && effect === "kill" && !p.alive) revive(s, id, `↩️ Se deshizo la muerte de ${p.name}.`);
+      if (p && effect === "fool") p.spent = false;
+      if (p && effect === "zombuul" && p.fakeDead) {
+        p.alive = true;
+        p.fakeDead = false;
+        p.spent = false;
+        p.death = null;
+      }
+      if (stepId) delete nightDataDraft(s, stepId)[`res_${key}`];
+      return s;
+    }
+    case "REVIVE": {
+      const p = byId(s, action.id);
+      if (p) revive(s, p.id, action.text ?? `✨ ${p.name} vuelve a la vida.`);
+      return s;
+    }
+    case "SPEND": {
+      const p = byId(s, action.id);
+      if (p) p.spent = action.value ?? true;
+      return s;
+    }
+    case "DRUNK_ADD":
+      addDrunk(s, action.id, action.source, action.until ?? null, action.by ?? null);
+      return s;
+    case "DRUNK_REMOVE":
+      removeDrunk(s, action.id, action.source);
+      return s;
+    case "TOGGLE_DRUNK": {
+      const p = byId(s, action.id);
+      if (!p) return state;
+      if ((p.drunk ?? []).some((d) => d.source === "manual")) removeDrunk(s, p.id, "manual");
+      else addDrunk(s, p.id, "manual", null);
+      return s;
+    }
+    case "SET_ALIGNMENT": {
+      const p = byId(s, action.id);
+      if (p) p.alignment = action.alignment;
+      return s;
+    }
+    case "GOON_CHOSEN": {
+      // Solo cuenta el 1er jugador que elige al Matón cada noche.
+      s.nights[s.night] ??= { step: 0, data: {} };
+      const night = s.nights[s.night];
+      const goon = byId(s, action.goonId);
+      if (night.goon || !goon) return state;
+      night.goon = { stepId: action.stepId, by: action.chooserIds };
+      const choosers = action.chooserIds.map((cid) => byId(s, cid)).filter(Boolean);
+      for (const c of choosers) addDrunk(s, c.id, "goon", s.night + 1);
+      const chooser = choosers[0];
+      if (!chooser) return s;
+      const before = isGood(goon);
+      goon.alignment = isGood(chooser) ? "good" : "evil";
+      const after = isGood(goon);
+      log(s, `🥊 ${chooser.name} eligió al Matón (${goon.name}): queda borracho hasta el atardecer. El Matón es ${after ? "Bueno" : "Malvado"}.`);
+      alert(
+        s,
+        "warning",
+        "🥊 Eligieron al Matón",
+        `${choosers.map((c) => c.name).join(", ")} ${choosers.length > 1 ? "quedan borrachos" : "queda borracho"} hasta el atardecer: su habilidad de esta noche no funciona.` +
+          (before !== after ? ` El Matón (${goon.name}) cambia de alineamiento: despertalo y mostrale pulgar ${after ? "arriba (Bueno)" : "abajo (Malvado)"}.` : " El Matón no cambia de alineamiento."),
+      );
+      return s;
+    }
+    case "PUKKA_POISON": {
+      const d = nightDataDraft(s, "pukka");
+      if (!("prev" in d)) d.prev = s.pukkaTarget ?? null;
+      const current = byId(s, s.pukkaTarget);
+      if (current && current.id !== d.prev && current.id !== action.targetId) current.poisoned = false; // corrigió la elección
+      const t = byId(s, action.targetId);
+      if (t) {
+        t.poisoned = true;
+        s.pukkaTarget = t.id;
+        log(s, `🐍 El Pukka envenena a ${t.name}.`);
+      }
+      return s;
+    }
+    case "PO_ACT": {
+      const d = nightDataDraft(s, "po");
+      if (!("wasCharged" in d)) d.wasCharged = !!s.poCharged;
+      d.mode = action.mode;
+      s.poCharged = action.mode === "none";
+      if (action.mode === "none") log(s, "🔥 El Po no elige a nadie: la próxima vez elige a 3.");
+      return s;
+    }
+    case "COURTIER_USE": {
+      const c = byId(s, action.courtierId);
+      if (!c) return state;
+      c.spent = true;
+      const d = nightDataDraft(s, "courtier");
+      d.role = action.roleId;
+      d.used = true;
+      const sober = !isImpaired(c, s);
+      const targets = s.players.filter((p) => p.role === action.roleId);
+      if (sober && targets.length) {
+        addDrunk(s, targets[0].id, "courtier", s.night + 3, c.id);
+        log(s, `🎭 Cortesano: ${targets[0].name} (${ROLES[action.roleId].name}) queda borracho 3 noches y 3 días.`);
+      } else {
+        log(s, `🎭 Cortesano eligió ${ROLES[action.roleId]?.name ?? "—"}: ${sober ? "no está en juego" : "estaba borracho/envenenado"}, no pasa nada.`);
+      }
+      return s;
+    }
+    case "PROFESSOR_USE": {
+      const prof = byId(s, action.professorId);
+      const t = byId(s, action.targetId);
+      if (!prof || !t) return state;
+      prof.spent = true;
+      const d = nightDataDraft(s, "professor");
+      d.used = true;
+      d.target = t.id;
+      if (!isImpaired(prof, s) && teamOf(t) === "civil" && !isAliveReally(t)) {
+        revive(s, t.id, `🎓 El Profesor revive a ${t.name} (${ROLES[t.role].name}).`);
+        d.revived = t.id;
+      } else {
+        log(s, `🎓 El Profesor eligió a ${t.name}: no revive.`);
+      }
+      return s;
+    }
+    case "MOONCHILD_CHOOSE": {
+      const t = byId(s, action.targetId);
+      if (!s.moonchild || !t) return state;
+      s.moonchild.target = t.id;
+      s.moonchild.good = !!isGood(t);
+      s.moonchild.day = s.day;
+      log(s, `🌙 El Hijo de la Luna eligió a ${t.name}.`);
+      return s;
+    }
+    case "GOSSIP_TRUE":
+      s.gossipTrue = action.value ? s.day : null;
+      if (action.value) log(s, "💬 El Chismoso hizo una declaración verdadera: esta noche muere alguien.");
       return s;
     case "STARPASS": {
       kill(s, action.impId, "starpass");
@@ -298,8 +653,14 @@ function reducer(state, action) {
       const alive = alivePlayers(s);
       const mayor = alive.find((p) => p.role === "alcalde");
       const executedToday = s.lastExecution?.day === s.day;
+      if (!s.winner && s.mastermind && s.day >= s.mastermind.day + 1 && !executedToday) {
+        s.winner = { team: "bien", reason: "Nadie fue ejecutado en el día extra de la Mente Maestra." };
+        alert(s, "success", "¡Gana el Bien! (Mente Maestra)", s.winner.reason);
+        log(s, `🏁 Gana el Bien: ${s.winner.reason}`);
+        return s;
+      }
       if (!s.winner && alive.length === 3 && mayor && !executedToday) {
-        if (isImpaired(mayor)) {
+        if (isImpaired(mayor, s)) {
           alert(s, "warning", "Alcalde envenenado", "Quedan 3 vivos sin ejecución, pero el Alcalde está envenenado/borracho: no gana.");
         } else {
           s.winner = { team: "bien", reason: `Quedaron 3 vivos sin ejecución y el Alcalde (${mayor.name}) sigue vivo.` };
@@ -312,6 +673,16 @@ function reducer(state, action) {
       s.nights[s.night] ??= { step: 0, data: {} };
       s.timer = { ...s.timer, endsAt: null, remaining: s.timer.minutes * 60000, firedAt: null };
       log(s, `🌙 Cae la noche ${s.night}.`);
+      // Al atardecer se termina la borrachera "hasta el atardecer" (Marinero, Posadero, Matón, Cortesano, Juglar).
+      for (const p of s.players) {
+        const before = (p.drunk ?? []).length;
+        p.drunk = (p.drunk ?? []).filter((d) => d.until == null || d.until > s.night);
+        if (p.drunk.length < before) log(s, `🍺 ${p.name} vuelve a estar sobrio.`);
+      }
+      if (s.minstrel && s.minstrel.until <= s.night) {
+        s.minstrel = null;
+        log(s, "🪕 Termina la borrachera del Juglar.");
+      }
       return s;
     }
     case "RESUME_NIGHT":
@@ -319,18 +690,41 @@ function reducer(state, action) {
       return s;
 
     // ----- Día: ejecución (nominaciones y votos se hacen fuera de la app) -----
-    case "EXECUTE":
-      kill(s, action.id, "ejecucion");
+    case "EXECUTE": {
+      const p = byId(s, action.id);
+      if (!p) return state;
+      const effect = action.effect ?? "kill";
+      // Día extra de la Mente Maestra: el equipo del ejecutado pierde (muera o no).
+      if (s.mastermind && s.day >= s.mastermind.day + 1 && !s.winner) {
+        const good = isGood(p);
+        s.winner = { team: good ? "mal" : "bien", reason: `Mente Maestra: ejecutaron a ${p.name} (${good ? "bueno" : "malvado"}) en el día extra.` };
+        alert(s, good ? "danger" : "success", good ? "¡Gana el Mal! (Mente Maestra)" : "¡Gana el Bien! (Mente Maestra)", s.winner.reason);
+      }
+      const wasAlive = isAliveReally(p);
+      if (wasAlive) applyDeath(s, p.id, "ejecucion", effect);
+      else log(s, `⚖️ ${p.name} (ya muerto) fue ejecutado.`);
+      s.lastExecution = { id: p.id, day: s.day, effect: wasAlive ? effect : "none" };
       return s;
+    }
     case "UNDO_EXECUTION": {
       const ex = s.lastExecution;
       if (!ex || ex.day !== s.day) return state;
       const p = byId(s, ex.id);
-      if (p && !p.alive) {
+      const effect = ex.effect ?? "kill";
+      if (p && effect === "kill" && !p.alive && p.death?.cause === "ejecucion" && p.death?.n === s.day) {
         p.alive = true;
         p.death = null;
         p.deadVote = true;
       }
+      if (p && effect === "fool") p.spent = false;
+      if (p && effect === "zombuul" && p.fakeDead) {
+        p.alive = true;
+        p.fakeDead = false;
+        p.spent = false;
+        p.death = null;
+      }
+      if (s.minstrel?.day === s.day) s.minstrel = null;
+      if (s.mastermind?.day === s.day) s.mastermind = null;
       // Revertir la conversión de la Mujer Escarlata provocada por esta ejecución.
       const sw = byId(s, s.pendingNewDemon);
       if (p?.role === "diablillo" && sw?.formerRole === "mujer") {
@@ -349,7 +743,7 @@ function reducer(state, action) {
       if (!nominator || !virgin || s.virginUsed) return state;
       s.virginUsed = true;
       log(s, `🕊️ ${nominator.name} nominó a la Virgen (${virgin.name}).`);
-      if (isImpaired(virgin)) {
+      if (isImpaired(virgin, s)) {
         alert(s, "info", "Virgen envenenada", "Su habilidad no funciona: la nominación sigue normalmente.");
       } else if (teamOf(nominator) === "civil") {
         alert(s, "danger", "¡La Virgen!", `${nominator.name} es CIVIL: es ejecutado inmediatamente y termina el día.`);
@@ -372,7 +766,7 @@ function reducer(state, action) {
       const target = byId(s, action.targetId);
       s.slayerUsed = true;
       log(s, `🏹 ${slayer.name} dispara a ${target.name}.`);
-      if (isImpaired(slayer)) {
+      if (isImpaired(slayer, s)) {
         alert(s, "info", "Cazador", `${slayer.name} está ${slayer.role === "borracho" ? "borracho" : "envenenado"}: no pasa nada.`);
       } else if (target.role === "diablillo") {
         alert(s, "success", "¡Le dio al Demonio!", `${target.name} era el Diablillo y muere.`);
@@ -395,6 +789,7 @@ function reducer(state, action) {
       if (p.alive) kill(s, p.id, "manual");
       else {
         p.alive = true;
+        p.fakeDead = false;
         p.death = null;
         p.deadVote = true;
         log(s, `↩️ ${p.name} vuelve a estar vivo.`);
@@ -405,6 +800,7 @@ function reducer(state, action) {
       const p = byId(s, action.id);
       p.poisoned = !p.poisoned;
       if (!p.poisoned && s.poisonTarget === p.id) s.poisonTarget = null;
+      if (!p.poisoned && s.pukkaTarget === p.id) s.pukkaTarget = null;
       return s;
     }
     case "TOGGLE_DEAD_VOTE": {
@@ -420,8 +816,11 @@ function reducer(state, action) {
     }
     case "CHANGE_ROLE": {
       const p = byId(s, action.id);
+      const prevRole = p.role;
       p.role = action.roleId;
-      p.drunkAs = action.roleId === "borracho" ? action.drunkAs ?? p.drunkAs : null;
+      p.drunkAs = ["borracho", "lunatic"].includes(action.roleId)
+        ? (action.drunkAs ?? (prevRole === action.roleId ? p.drunkAs : null) ?? believedToken(s, action.roleId))
+        : null;
       return s;
     }
     case "SET_DRUNK_AS": {
@@ -474,6 +873,7 @@ function reducer(state, action) {
 
     case "NEW_GAME": {
       const fresh = initialState(s.timer.minutes);
+      fresh.script = s.script ?? DEFAULT_SCRIPT;
       if (action.keepPlayers && s.players.length) {
         fresh.players = s.players.map((p) => newPlayer(p.name, p.id));
         fresh.phase = "roles";
@@ -504,7 +904,9 @@ function loadState() {
     if (env?.schema !== SCHEMA || typeof env.state !== "object") throw new Error("schema");
     // Se completan campos faltantes con los valores por defecto.
     const base = initialState(env.state.timer?.minutes ?? 5);
-    return { ...base, ...env.state, timer: { ...base.timer, ...env.state.timer } };
+    // Partidas guardadas antes de BMR: se completan los campos nuevos (guion "tb" por defecto).
+    const players = (env.state.players ?? []).map((p) => ({ ...newPlayer(p.name, p.id), ...p }));
+    return { ...base, ...env.state, players, timer: { ...base.timer, ...env.state.timer } };
   } catch (e) {
     try {
       localStorage.setItem(`${STORAGE_KEY}:corrupt:${Date.now()}`, raw);

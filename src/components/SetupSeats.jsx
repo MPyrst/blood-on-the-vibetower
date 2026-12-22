@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Button, Card, CardContent, CardHeader, CardTitle, CardDescription, Input, Textarea, Alert } from "@streamuilib/react";
+import { Button, Card, CardContent, CardHeader, CardTitle, CardDescription, Input, Textarea, Alert, cn } from "@streamuilib/react";
 import { Trash2, UserPlus, ArrowRight, RotateCw, ClipboardList } from "lucide-react";
 import { useStore } from "../state/store.jsx";
-import { MAX_PLAYERS, MIN_PLAYERS } from "../data/roles.js";
+import { DEFAULT_SCRIPT, MAX_PLAYERS, MIN_PLAYERS, SCRIPTS, SCRIPT_IDS } from "../data/roles.js";
 import SeatCircle from "./SeatCircle.jsx";
 
 export default function SetupSeats({ settings, setSettings }) {
@@ -41,6 +41,7 @@ export default function SetupSeats({ settings, setSettings }) {
       </div>
 
       <div className="flex flex-col gap-4">
+        <ScriptPicker />
         <Card>
           <CardHeader>
             <CardTitle as="h2">1 · Armar la ronda</CardTitle>
@@ -126,5 +127,38 @@ export default function SetupSeats({ settings, setSettings }) {
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Elección del guion (Trouble Brewing o Bad Moon Rising). Cambiarlo vacía la bolsa y los roles. */
+function ScriptPicker() {
+  const { state, dispatch } = useStore();
+  const current = state.script ?? DEFAULT_SCRIPT;
+  return (
+    <Card tone="violet">
+      <CardHeader className="pb-2">
+        <CardTitle as="h2">Guion</CardTitle>
+        <CardDescription>¿Con qué roles se juega? Cambiarlo borra la bolsa y los roles ya asignados.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid grid-cols-2 gap-2">
+        {SCRIPT_IDS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={current === id}
+            onClick={() => dispatch({ type: "SET_SCRIPT", script: id })}
+            className={cn(
+              "flex cursor-pointer flex-col items-start border-2 border-ink px-2 py-2 text-left shadow-brutal-sm",
+              current === id ? "bg-lime text-on-bright" : "bg-paper-raised",
+            )}
+          >
+            <span className="font-black">
+              <span aria-hidden>{SCRIPTS[id].icon}</span> {SCRIPTS[id].name}
+            </span>
+            <span className="text-xs">{SCRIPTS[id].subtitle}</span>
+          </button>
+        ))}
+      </CardContent>
+    </Card>
   );
 }

@@ -1,11 +1,38 @@
-import { ROLES, TEAMS, rolesOfTeam } from "../data/roles.js";
+import { DEFAULT_SCRIPT, ROLES, SCRIPTS, TEAMS, rolesOfTeam } from "../data/roles.js";
 
+export const scriptOf = (state) => state?.script ?? DEFAULT_SCRIPT;
 export const teamOf = (p) => (p?.role ? ROLES[p.role].team : null);
-export const isGood = (p) => (p?.role ? TEAMS[teamOf(p)].good : null);
-export const isEvil = (p) => (p?.role ? !TEAMS[teamOf(p)].good : false);
-export const isDrunk = (p) => p?.role === "borracho";
+/** Alineamiento: el del equipo del rol, salvo que algo lo haya cambiado (p. ej. el Matón). */
+export const isGood = (p) => (p?.role ? (p.alignment ? p.alignment === "good" : TEAMS[teamOf(p)].good) : null);
+export const isEvil = (p) => (p?.role ? !isGood(p) : false);
+export const isDemon = (p) => teamOf(p) === "demonio";
+export const demonsOf = (state) => state.players.filter(isDemon);
+/** Vivo de verdad: el Zombuul que "murió" por 1ª vez cuenta como muerto pero sigue vivo. */
+export const isAliveReally = (p) => !!p && (p.alive || !!p.fakeDead);
+
+/** Fuentes de borrachera activas del jugador (TB: Borracho; BMR: Marinero, Posadero, Matón, Cortesano, Juglar…). */
+export function drunkSources(p, state, depth = 0) {
+  if (!p) return [];
+  const out = [];
+  if (p.role === "borracho") out.push("borracho");
+  for (const d of p.drunk ?? []) {
+    // El Cortesano: si muere o queda borracho/envenenado, su elegido se despeja mientras tanto.
+    if (d.by && state && depth < 3) {
+      const by = state.players.find((x) => x.id === d.by);
+      if (!by || !by.alive || isImpaired(by, state, depth + 1)) continue;
+    }
+    out.push(d.source);
+  }
+  if (state?.minstrel && p.id !== state.minstrel.by) out.push("minstrel");
+  return out;
+}
+export const isDrunk = (p, state) => drunkSources(p, state).length > 0;
 /** Borracho o envenenado: la habilidad no funciona y la info puede ser falsa. */
-export const isImpaired = (p) => !!p && (p.poisoned || isDrunk(p));
+export const isImpaired = (p, state, depth = 0) => !!p && (!!p.poisoned || drunkSources(p, state, depth).length > 0);
+export const impairedLabel = (p, state) => {
+  const drunk = isDrunk(p, state);
+  return drunk && p.poisoned ? "borracho y envenenado" : drunk ? "borracho" : p?.poisoned ? "envenenado" : "sobrio";
+};
 
 export const byId = (state, id) => state.players.find((p) => p.id === id);
 export const nameOf = (state, id) => byId(state, id)?.name ?? "—";
@@ -80,10 +107,11 @@ export const shuffle = (arr) => {
 };
 export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-/** Roles buenos que no están en juego (ni como falso rol del Borracho). */
+/** Roles buenos del guion que no están en juego (ni como falso rol del Borracho). */
 export function goodRolesNotInPlay(state) {
   const used = new Set(state.players.flatMap((p) => [p.role, p.drunkAs].filter(Boolean)));
-  return [...rolesOfTeam("civil"), ...rolesOfTeam("forastero")].filter((r) => !used.has(r));
+  const script = scriptOf(state);
+  return [...rolesOfTeam("civil", script), ...rolesOfTeam("forastero", script)].filter((r) => !used.has(r));
 }
 
 /**
@@ -93,7 +121,7 @@ export function goodRolesNotInPlay(state) {
 export function suggestPingInfo(state, team, receiverId) {
   const receiver = byId(state, receiverId);
   const others = state.players.filter((p) => p.id !== receiverId);
-  const impaired = isImpaired(receiver);
+  const impaired = isImpaired(receiver, state);
   const targets = others.filter((p) => teamOf(p) === team);
   if (!impaired) {
     if (!targets.length) return { none: true };
@@ -103,7 +131,7 @@ export function suggestPingInfo(state, team, receiverId) {
     return { p1: pair[0], p2: pair[1], role: t.role };
   }
   // Info falsa: un rol del equipo y 2 jugadores que no lo tienen.
-  const role = pick(rolesOfTeam(team));
+  const role = pick(rolesOfTeam(team, scriptOf(state)));
   const pair = shuffle(others.filter((p) => p.role !== role)).slice(0, 2);
   return { p1: pair[0]?.id, p2: pair[1]?.id, role, fake: true };
 }
@@ -112,44 +140,80 @@ export function suggestPingInfo(state, team, receiverId) {
 // Orden de la noche
 // ---------------------------------------------------------------------------
 
-const FIRST_NIGHT = [
-  "_dusk",
-  "_minions",
-  "_demon",
-  "envenenador",
-  "lavandera",
-  "bibliotecario",
-  "investigador",
-  "chef",
-  "empatica",
-  "adivina",
-  "espia",
-  "_dawn",
-];
-
-const OTHER_NIGHTS = [
-  "_dusk",
-  "envenenador",
-  "monje",
-  "_newdemon",
-  "diablillo",
-  "criador",
-  "empatica",
-  "adivina",
-  "sepulturero",
-  "espia",
-  "_dawn",
-];
-
 export const diedThisNight = (state, n) =>
   state.players.filter((p) => !p.alive && p.death?.when === "noche" && p.death?.n === n);
 
+/** Quienes murieron (o "murieron", como el Zombuul) durante el día d. */
+export const diedOnDay = (state, d) => state.players.filter((p) => p.death?.when === "dia" && p.death?.n === d);
+
+/** Datos que cargó el Moderador en un paso de la noche n. */
+export const nightData = (state, n, stepId) => state.nights?.[n]?.data?.[stepId] ?? {};
+
+/** Cuántos jugadores elige el Lunático según el Demonio que cree ser. */
+export const LUNATIC_PICKS = { zombuul: 1, pukka: 1, shabaloth: 2, po: 3 };
+
 /**
- * Pasos de la noche n. Cada paso: { id, role, holders, title, active, skipReason }.
+ * Reglas de BMR para saber si un paso se despierta esta noche.
+ * Devuelve { active, skipReason, storyteller } (storyteller = el Moderador actúa sin despertar a nadie).
+ */
+function bmrStepRules(state, id, holders, n) {
+  const alive = holders.filter(isAliveReally);
+  const anyAlive = alive.length > 0;
+  const dead = { active: false, skipReason: "Muerto: no se despierta" };
+  const spent = { active: false, skipReason: "Ya usó su habilidad" };
+  switch (id) {
+    case "courtier":
+    case "professor":
+    case "assassin":
+      if (!anyAlive) return dead;
+      if (alive.every((p) => p.spent)) return spent;
+      return { active: true };
+    case "zombuul": {
+      if (!anyAlive) return dead;
+      const died = diedOnDay(state, n - 1);
+      if (died.length) return { active: false, skipReason: `Hoy murió alguien (${died.map((p) => p.name).join(", ")}): no se despierta` };
+      return { active: true };
+    }
+    case "lunatic": {
+      if (!anyAlive) return dead;
+      const believed = alive[0].drunkAs;
+      if (n > 1 && believed === "zombuul" && diedOnDay(state, n - 1).length)
+        return { active: false, skipReason: "Cree ser el Zombuul y hoy murió alguien: no se despierta" };
+      return { active: true };
+    }
+    case "godfather": {
+      if (!anyAlive) return dead;
+      if (n === 1) return { active: true };
+      const outs = diedOnDay(state, n - 1).filter((p) => teamOf(p) === "forastero");
+      if (!outs.length) return { active: false, skipReason: "Hoy no murió ningún Forastero" };
+      return { active: true };
+    }
+    case "gossip":
+      if (!anyAlive) return { active: false, skipReason: "El Chismoso está muerto", storyteller: true };
+      if (state.gossipTrue !== n - 1) return { active: false, skipReason: "Hoy no hizo una declaración verdadera", storyteller: true };
+      return { active: true, storyteller: true };
+    case "tinker":
+      if (!anyAlive) return { ...dead, storyteller: true };
+      return { active: true, storyteller: true };
+    case "moonchild": {
+      const mc = state.moonchild;
+      if (!mc?.target || mc.day == null || mc.day > n - 1)
+        return { active: false, skipReason: "No hay elección pendiente del Hijo de la Luna", storyteller: true };
+      return { active: true, storyteller: true };
+    }
+    default:
+      return anyAlive ? { active: true } : dead;
+  }
+}
+
+/**
+ * Pasos de la noche n. Cada paso: { id, role, holders, title, active, skipReason, storyteller }.
  * Los roles que no están en juego no aparecen; los que no despiertan se muestran tachados.
  */
 export function nightSteps(state, n) {
-  const order = n === 1 ? FIRST_NIGHT : OTHER_NIGHTS;
+  const script = SCRIPTS[scriptOf(state)] ?? SCRIPTS[DEFAULT_SCRIPT];
+  const order = n === 1 ? script.firstNight : script.otherNights;
+  const bmr = scriptOf(state) === "bmr";
   const steps = [];
   const evil = state.players.filter(isEvil);
 
@@ -175,7 +239,7 @@ export function nightSteps(state, n) {
       continue;
     }
     if (id === "_demon") {
-      const demons = playersWithRole(state, "diablillo");
+      const demons = demonsOf(state);
       if (!demons.length) continue;
       steps.push({
         id,
@@ -204,6 +268,11 @@ export function nightSteps(state, n) {
     const role = ROLES[id];
     let active = holders.some((p) => p.alive);
     let skipReason = active ? null : "Muerto: no se despierta";
+    let storyteller = false;
+
+    if (bmr) {
+      ({ active, skipReason = null, storyteller = false } = bmrStepRules(state, id, holders, n));
+    }
 
     if (id === "criador") {
       const died = holders.some((p) => !p.alive && p.death?.when === "noche" && p.death?.n === n);
@@ -227,6 +296,7 @@ export function nightSteps(state, n) {
       holders: holders.map((p) => p.id),
       active,
       skipReason,
+      storyteller,
     });
   }
   return steps;
@@ -236,12 +306,13 @@ export function nightSteps(state, n) {
 export function winCheck(state) {
   if (state.phase !== "game") return null;
   if (state.winner) return state.winner;
-  const demons = playersWithRole(state, "diablillo");
-  if (demons.length && demons.every((p) => !p.alive)) {
+  const demons = demonsOf(state);
+  // Con la Mente Maestra activa, la muerte del Demonio no termina la partida hasta el día extra.
+  if (demons.length && demons.every((p) => !isAliveReally(p)) && !state.mastermind) {
     return { team: "bien", reason: "El Demonio está muerto." };
   }
-  const alive = alivePlayers(state);
-  if (alive.length <= 2 && alive.some((p) => p.role === "diablillo")) {
+  const alive = state.players.filter(isAliveReally);
+  if (alive.length <= 2 && alive.some(isDemon)) {
     return { team: "mal", reason: "Quedan solo 2 jugadores vivos y uno es el Demonio." };
   }
   return null;
