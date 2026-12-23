@@ -5,6 +5,7 @@ import { ROLES, SCRIPTS, distribution, distributionsFor, rolesOfTeam, scriptRole
 import { UNBLUFFABLE, goodRolesNotInPlay, isGood, pick, scriptOf, shuffle } from "../state/logic.js";
 import SeatCircle from "./SeatCircle.jsx";
 import { CountPill, RoleChip, RoleGrid, RoleSelect } from "./ui.jsx";
+import { GameInfoFields } from "./GameInfo.jsx";
 
 const STEPS = [
   { id: "bag", label: "Set-up" },
@@ -386,6 +387,16 @@ function AssignStep({ settings }) {
           </Alert>
         )}
         {missingBluffs && <Alert tone="warning">Faltan los bluffs: elegilos en «3 · Preparar roles».</Alert>}
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle as="h2">Datos de la partida</CardTitle>
+            <CardDescription>Opcional. Salen en las métricas; se pueden corregir al terminar.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <GameInfoFields />
+          </CardContent>
+        </Card>
 
         <Button size="lg" disabled={!all || missing.length > 0} onClick={() => dispatch({ type: "START_GAME" })}>
           <Play /> Comenzar partida (Noche 1)

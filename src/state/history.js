@@ -3,6 +3,8 @@
 
 const HISTORY_KEY = "botc-moderador:history:v1";
 const MAX_GAMES = 200;
+// localStorage suele tener ~5 MB por sitio: el historial no pasa de ~2 MB para dejar lugar a la partida en curso.
+const MAX_CHARS = 2_000_000;
 
 export function loadHistory() {
   try {
@@ -13,18 +15,36 @@ export function loadHistory() {
   }
 }
 
+/**
+ * Guarda las últimas MAX_GAMES. Si no entran en MAX_CHARS o en el almacenamiento del navegador, descarta
+ * las más viejas hasta que entren. Devuelve cuántas descartó por falta de espacio, o null si no pudo guardar ni una.
+ */
 function saveHistory(list) {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(-MAX_GAMES)));
-    return true;
-  } catch (e) {
-    console.error("No se pudo guardar el historial de partidas", e);
-    return false;
+  let games = list.slice(-MAX_GAMES);
+  let dropped = 0;
+  for (;;) {
+    const json = JSON.stringify(games);
+    if (json.length > MAX_CHARS && games.length > 1) {
+      games = games.slice(1);
+      dropped++;
+      continue;
+    }
+    try {
+      localStorage.setItem(HISTORY_KEY, json);
+      return dropped;
+    } catch (e) {
+      if (games.length <= 1) {
+        console.error("No se pudo guardar el historial de partidas", e);
+        return null;
+      }
+      games = games.slice(1);
+      dropped++;
+    }
   }
 }
 
-/** Guarda (o reemplaza, si ya estaba) una partida terminada. */
-export const saveGame = (record) => record?.id && saveHistory([...loadHistory().filter((g) => g.id !== record.id), record]);
+/** Guarda (o reemplaza, si ya estaba) una partida terminada. Devuelve lo mismo que saveHistory. */
+export const saveGame = (record) => (record?.id ? saveHistory([...loadHistory().filter((g) => g.id !== record.id), record]) : null);
 
 export const removeGame = (id) => saveHistory(loadHistory().filter((g) => g.id !== id));
 

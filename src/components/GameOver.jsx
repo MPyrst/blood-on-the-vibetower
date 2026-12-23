@@ -3,11 +3,25 @@ import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Inpu
 import { Download, Flag, Undo2 } from "lucide-react";
 import { useStore } from "../state/store.jsx";
 import { causeLabel, roleName, winCheck } from "../state/logic.js";
-import { CSV_HEADER, csvFileName, formatDuration, gameRecord, isoLocal, phaseName, phaseOrder, recordRows } from "../state/metrics.js";
+import {
+  deathsOf,
+  eventPhase,
+  exportFileName,
+  exportFiles,
+  formatDuration,
+  gameRecord,
+  isoLocal,
+  phaseName,
+  phaseOrder,
+  phaseStats,
+  slotLabel,
+} from "../state/metrics.js";
 import { clearHistory, loadHistory, removeGame, saveGame } from "../state/history.js";
-import { downloadCsv, toCsv } from "../lib/csv.js";
+import { makeZip } from "../lib/zip.js";
+import { downloadBlob } from "../lib/download.js";
 import { ROLES, SCRIPTS, TEAMS } from "../data/roles.js";
 import { NewGameForm } from "./NewGame.jsx";
+import { GameInfoFields } from "./GameInfo.jsx";
 import { teamStyle } from "./ui.jsx";
 
 // Bien y Mal se pintan con el color de civiles y de demonios.
@@ -70,19 +84,22 @@ export default function GameOver() {
   const record = useMemo(() => gameRecord(state), [state]);
   const [history, setHistory] = useState(loadHistory);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Partidas viejas que se borraron del historial por falta de espacio (null: esta no se pudo guardar).
+  const [trimmed, setTrimmed] = useState(0);
 
-  // Al terminar, la partida se guarda en el historial (una vez por cierre, aunque el estado siga cambiando).
+  // Al terminar, la partida se guarda en el historial (una vez por cierre, aunque el estado siga cambiando),
+  // y otra vez si se corrige quién moderó o dónde se jugó.
   const saved = useRef(null);
   useEffect(() => {
-    const key = `${record.id}:${record.endedAt}`;
+    const key = JSON.stringify([record.id, record.endedAt, record.moderator, record.location]);
     if (saved.current === key) return;
     saved.current = key;
-    saveGame(record);
+    setTrimmed(saveGame(record));
     setHistory(loadHistory());
   }, [record]);
 
-  const exportGame = () => downloadCsv(csvFileName(record), toCsv(CSV_HEADER, recordRows([record])));
-  const exportHistory = () => downloadCsv(`botc-historial-${isoLocal(Date.now()).slice(0, 10)}.csv`, toCsv(CSV_HEADER, recordRows(history)));
+  const exportGame = () => downloadBlob(exportFileName(record), makeZip(exportFiles([record])));
+  const exportHistory = () => downloadBlob(`botc-historial-${isoLocal(Date.now()).slice(0, 10)}.zip`, makeZip(exportFiles(history)));
   const reopen = () => {
     removeGame(record.id);
     dispatch({ type: "REOPEN_GAME" });
@@ -98,15 +115,20 @@ export default function GameOver() {
           <PhaseDurations record={record} />
           <Timeline record={record} />
         </div>
+        <NightActions record={record} />
+        <EventLog record={record} />
       </div>
 
       <aside className="flex min-w-0 flex-col gap-4">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle as="h2">Exportar</CardTitle>
-            <CardDescription>CSV con una fila por jugador, para sacar métricas en Excel o Google Sheets.</CardDescription>
+            <CardDescription>
+              Un ZIP con 6 tablas CSV unidas por <code>partida_id</code>: partidas, jugadores, fases, muertes, acciones nocturnas y eventos.
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
+            <GameInfoFields className="mb-1" />
             <Button size="lg" onClick={exportGame}>
               <Download /> Exportar esta partida
             </Button>
@@ -114,6 +136,16 @@ export default function GameOver() {
               <Download /> Exportar historial ({history.length} {history.length === 1 ? "partida" : "partidas"})
             </Button>
             <p className="text-xs text-ink-muted">Las partidas terminadas quedan guardadas en este dispositivo (las últimas 200).</p>
+            {trimmed === null ? (
+              <p className="text-xs font-semibold">⚠️ No hay espacio en el navegador: esta partida no quedó en el historial. Exportala ahora.</p>
+            ) : (
+              trimmed > 0 && (
+                <p className="text-xs font-semibold">
+                  ⚠️ El historial se quedó sin espacio: se borraron {trimmed === 1 ? "la partida más vieja" : `las ${trimmed} partidas más viejas`}. Exportalo
+                  cada tanto para no perder datos.
+                </p>
+              )
+            )}
             {history.length > 0 &&
               (confirmClear ? (
                 <div className="flex flex-wrap items-center gap-2">
@@ -174,6 +206,8 @@ function ResultBanner({ record }) {
       <p className="text-sm">
         {SCRIPTS[record.script].icon} {record.scriptName}
         {day && ` · ${day} · ${time(record.startedAt)} a ${time(record.endedAt)}`}
+        {record.location && ` · ${record.location}`}
+        {record.moderator && ` · Moderó ${record.moderator}`}
       </p>
     </div>
   );
@@ -270,14 +304,14 @@ function PlayersTable({ record }) {
 
 const shortMinutes = (ms) => (ms < 60000 ? "<1 min" : `${Math.round(ms / 60000)} min`);
 
-/** Una barra por fase, en orden: cuánto duró cada noche y cada día. */
+/** Una barra por fase, en orden: cuánto duró cada noche y cada día, y cuántos murieron. */
 function PhaseDurations({ record }) {
-  const phases = record.phases.filter((p) => p.ms != null);
+  const phases = phaseStats(record).filter((p) => p.ms != null);
   const max = Math.max(0, ...phases.map((p) => p.ms));
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle as="h2">Duración por fase</CardTitle>
+        <CardTitle as="h2">Duración y muertes por fase</CardTitle>
         {phases.length > 0 && (
           <CardDescription>
             Noches: {formatDuration(record.nightsMs)} · Días: {formatDuration(record.daysMs)}
@@ -289,20 +323,36 @@ function PhaseDurations({ record }) {
           <p className="text-sm text-ink-muted">Sin tiempos: la partida empezó antes de que la app los registrara.</p>
         ) : (
           <ol className="flex flex-col gap-1.5">
-            {phases.map((ph) => (
-              <li key={`${ph.night}-${ph.n}`} className="grid grid-cols-[5.5rem_minmax(0,1fr)_3.5rem] items-center gap-2 text-sm" title={`${phaseName(ph.night, ph.n)}: ${formatDuration(ph.ms)}`}>
-                <span className="whitespace-nowrap">
-                  <span aria-hidden>{ph.night ? "🌙" : "☀️"}</span> {phaseName(ph.night, ph.n)}
-                </span>
-                <span className="block h-3">
-                  <span
-                    className="block h-3 rounded-r-[4px]"
-                    style={{ width: `${max ? (ph.ms / max) * 100 : 0}%`, minWidth: ph.ms ? 2 : 0, backgroundColor: "var(--chart-1)" }}
-                  />
-                </span>
-                <span className="text-right tabular-nums">{shortMinutes(ph.ms)}</span>
-              </li>
-            ))}
+            {phases.map((ph) => {
+              const names = ph.deaths.map((d) => record.players[d.seat - 1]?.name).join(", ");
+              return (
+                <li
+                  key={`${ph.night}-${ph.n}`}
+                  className="grid grid-cols-[5.5rem_minmax(0,1fr)_3.5rem_2.25rem] items-center gap-2 text-sm"
+                  title={`${phaseName(ph.night, ph.n)}: ${formatDuration(ph.ms)}${names ? ` · murieron: ${names}` : ""}`}
+                >
+                  <span className="whitespace-nowrap">
+                    <span aria-hidden>{ph.night ? "🌙" : "☀️"}</span> {phaseName(ph.night, ph.n)}
+                  </span>
+                  <span className="block h-3">
+                    <span
+                      className="block h-3 rounded-r-[4px]"
+                      style={{ width: `${max ? (ph.ms / max) * 100 : 0}%`, minWidth: ph.ms ? 2 : 0, backgroundColor: "var(--chart-1)" }}
+                    />
+                  </span>
+                  <span className="text-right tabular-nums">{shortMinutes(ph.ms)}</span>
+                  <span className="text-right whitespace-nowrap tabular-nums">
+                    {ph.deaths.length > 0 && (
+                      <>
+                        <span aria-hidden>💀</span>
+                        <span className="sr-only">muertes: </span>
+                        {ph.deaths.length}
+                      </>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ol>
         )}
       </CardContent>
@@ -316,20 +366,35 @@ const EXECUTION_NOTE = {
   none: "no murió",
 };
 
-/** Muertes y ejecuciones en orden: Noche 1, Día 1, Noche 2… */
+/** Muertes y ejecuciones en orden: Noche 1, Día 1, Noche 2… (también las de quien después revivió). */
 function Timeline({ record }) {
   const bySeat = (seat) => record.players[seat - 1];
   const events = [
     ...record.executions.map((e) => {
       const p = bySeat(e.seat);
       const note = EXECUTION_NOTE[e.effect];
-      return { order: phaseOrder(false, e.day), phase: phaseName(false, e.day), icon: "⚖️", text: `${p?.name ?? "?"} (${roleName(p?.finalRole)}) fue ejecutado${note ? ` y ${note}` : ""}` };
+      return {
+        order: phaseOrder(false, e.day),
+        at: e.at ?? 0,
+        phase: phaseName(false, e.day),
+        icon: "⚖️",
+        text: `${p?.name ?? "?"} (${roleName(p?.finalRole)}) fue ejecutado${note ? ` y ${note}` : ""}`,
+      };
     }),
     // Las muertes por ejecución ya están arriba.
-    ...record.players
-      .filter((p) => p.death && !["ejecucion", "virgen"].includes(p.death.cause))
-      .map((p) => ({ order: phaseOrder(p.death.night, p.death.n), phase: phaseName(p.death.night, p.death.n), icon: "💀", text: `${p.name} (${roleName(p.finalRole)}): ${causeLabel(p.death.cause)}` })),
-  ].sort((a, b) => a.order - b.order);
+    ...deathsOf(record)
+      .filter((d) => !["ejecucion", "virgen"].includes(d.cause))
+      .map((d) => {
+        const extra = d.fake ? " (sigue vivo: Zombuul)" : d.revived ? ` · revivió en la ${phaseName(d.revived.night, d.revived.n)}` : "";
+        return {
+          order: phaseOrder(d.night, d.n),
+          at: d.at ?? 0,
+          phase: phaseName(d.night, d.n),
+          icon: d.fake ? "🧟" : "💀",
+          text: `${bySeat(d.seat)?.name ?? "?"} (${roleName(d.role)}): ${causeLabel(d.cause)}${extra}`,
+        };
+      }),
+  ].sort((a, b) => a.order - b.order || a.at - b.at);
 
   return (
     <Card>
@@ -351,6 +416,95 @@ function Timeline({ record }) {
             ))}
           </ol>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Pasos seguidos de la misma noche y el mismo rol se muestran en una línea. */
+function groupBySteps(actions) {
+  const groups = [];
+  for (const a of actions) {
+    const last = groups.at(-1);
+    if (last && last.night === a.night && last.step === a.step) last.items.push(a);
+    else groups.push({ night: a.night, step: a.step, actor: a.actor, actorRole: a.actorRole, sober: a.sober, items: [a] });
+  }
+  return groups;
+}
+
+/** Quién eligió a quién cada noche (lo mismo que acciones_nocturnas.csv). */
+function NightActions({ record }) {
+  const actions = record.nightActions ?? [];
+  const nights = [...new Set(actions.map((a) => a.night))];
+  const name = (seat) => record.players[seat - 1]?.name ?? "?";
+  const target = (a) => {
+    if (a.slot === "nadie") return "nadie";
+    const who = a.target ? name(a.target) : "—";
+    const slot = a.slot === "target" ? "" : `${slotLabel(a.slot)}: `;
+    return `${slot}${who}${a.result ? ` (${a.result})` : ""}`;
+  };
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle as="h2">Acciones nocturnas</CardTitle>
+        <CardDescription>Quién eligió a quién cada noche.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {!actions.length ? (
+          <p className="text-sm text-ink-muted">No se registraron elecciones de noche.</p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {nights.map((n) => (
+              <section key={n} className="flex flex-col gap-1">
+                <h3 className="text-sm font-black">🌙 Noche {n}</h3>
+                <ul className="flex flex-col">
+                  {groupBySteps(actions.filter((a) => a.night === n)).map((g, i) => {
+                    const details = [...new Set(g.items.map((a) => a.detail).filter(Boolean))];
+                    return (
+                      <li key={i} className="border-b border-ink/15 py-1 text-sm">
+                        <span aria-hidden>{icon(g.step)}</span> <b>{roleName(g.step)}</b>
+                        {g.actor && (
+                          <>
+                            {" "}
+                            ({name(g.actor)}
+                            {g.actorRole && g.actorRole !== g.step && `, ${roleName(g.actorRole)}`})
+                          </>
+                        )}
+                        {g.sober === false && <span title="Borracho o envenenado al elegir"> 🍺</span>}
+                        {" → "}
+                        {g.items.map(target).join(", ")}
+                        {details.length > 0 && <span className="text-ink-muted"> · {details.join(" · ")}</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** El Historial de la partida, desplegable (lo mismo que eventos.csv). */
+function EventLog({ record }) {
+  const events = record.events ?? [];
+  if (!events.length) return null;
+  return (
+    <Card>
+      <CardContent className="pt-4">
+        <details>
+          <summary className="cursor-pointer text-lg font-black">Historial completo ({events.length} eventos)</summary>
+          <ol className="mt-2 flex max-h-[60vh] flex-col gap-1 overflow-auto">
+            {events.map((e, i) => (
+              <li key={i} className="flex gap-2 border-b border-ink/15 py-1 text-sm">
+                <span className="w-24 shrink-0 font-semibold whitespace-nowrap">{eventPhase(e)}</span>
+                <span>{e.text}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
       </CardContent>
     </Card>
   );
