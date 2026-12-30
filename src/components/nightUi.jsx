@@ -5,6 +5,7 @@ import { Eye, Minus, Plus, Undo2 } from "lucide-react";
 import { useStore } from "../state/store.jsx";
 import { byId, impairedLabel, isImpaired, nightData } from "../state/logic.js";
 import { deathCheck } from "../state/bmr.js";
+import { ROLES } from "../data/roles.js";
 import { PlayerSelect } from "./ui.jsx";
 
 export function Instruction({ children }) {
@@ -19,14 +20,14 @@ export function ShowButton({ onShow, content, label = "Mostrar al jugador" }) {
   );
 }
 
-export function SlotPicker({ state, label, k, d, slot, setSlot, choose, filter }) {
+export function SlotPicker({ state, label, k, d, slot, setSlot, choose, filter, pinkInGame = true }) {
   const active = slot === k;
   return (
     <div className={cn("flex items-center gap-2 border p-1.5", active ? "border-ink bg-lime-soft" : "border-transparent")}>
       <button type="button" onClick={() => setSlot(k)} className="w-24 shrink-0 cursor-pointer text-left text-sm font-bold">
         {label} {active && <span className="text-xs font-normal">(tocá la ronda)</span>}
       </button>
-      <PlayerSelect state={state} label={label} value={d[k]} onChange={(v) => v && choose(k, v)} filter={filter} className="flex-1" />
+      <PlayerSelect state={state} label={label} value={d[k]} onChange={(v) => v && choose(k, v)} filter={filter} className="flex-1" pinkInGame={pinkInGame} />
     </div>
   );
 }
@@ -124,7 +125,7 @@ export function DeathResolver({ targetId, cause, stepId, k = "target", blockedRe
         </Button>
         {check.verdict !== "survives" || !blockedReason ? (
           <Button variant="secondary" onClick={() => resolve(alt)}>
-            {alt === "kill" ? "Forzar: muere" : check.verdict === "maybe" ? "☮️ Sobrevive" : "No muere"}
+            {alt === "kill" ? "Forzar: muere" : check.verdict === "maybe" ? `${ROLES.pacifist.icon} Sobrevive` : "No muere"}
           </Button>
         ) : null}
       </div>

@@ -1,5 +1,8 @@
 // Historial de partidas terminadas (en este dispositivo), para exportarlas juntas.
 // Se guarda aparte de la partida en curso: "Nueva partida" no lo borra.
+import { winCheck } from "./logic.js";
+import { gameRecord } from "./metrics.js";
+import { migrateRecord } from "./migrate.js";
 
 const HISTORY_KEY = "botc-moderador:history:v1";
 const MAX_GAMES = 200;
@@ -9,7 +12,7 @@ const MAX_CHARS = 2_000_000;
 export function loadHistory() {
   try {
     const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-    return Array.isArray(list) ? list.filter((g) => g?.id && Array.isArray(g.players)) : [];
+    return Array.isArray(list) ? list.filter((g) => g?.id && Array.isArray(g.players)).map(migrateRecord) : [];
   } catch {
     return [];
   }
@@ -49,3 +52,15 @@ export const saveGame = (record) => (record?.id ? saveHistory([...loadHistory().
 export const removeGame = (id) => saveHistory(loadHistory().filter((g) => g.id !== id));
 
 export const clearHistory = () => saveHistory([]);
+
+/** Guarda una victoria apenas aparece y la quita si se deshace dentro de la misma partida. */
+export function syncVictoryHistory(state, previous = null) {
+  const victory = state.phase === "game" ? winCheck(state) : state.phase === "end" ? state.result : null;
+  if (state.phase === "game" && victory && state.gameId) {
+    const saved = saveGame(gameRecord({ ...state, result: victory }));
+    return { gameId: state.gameId, won: true, saveFailed: saved === null };
+  } else if (!victory && previous?.won && previous.gameId === state.gameId) {
+    removeGame(state.gameId);
+  }
+  return { gameId: state.gameId, won: !!victory, saveFailed: false };
+}

@@ -1,23 +1,23 @@
 import { useState } from "react";
-import { Button, Card, CardContent, CardHeader, CardTitle, CardDescription, Input, Textarea, Alert } from "@streamuilib/react";
-import { Trash2, UserPlus, ArrowRight, RotateCw, ClipboardList } from "lucide-react";
+import { Button, Card, CardContent, CardHeader, CardTitle, CardDescription, Dialog, Input, Textarea, Alert } from "@streamuilib/react";
+import { Trash2, UserPlus, ArrowRight, RotateCw, ClipboardList, Download } from "lucide-react";
 import { useStore } from "../state/store.jsx";
-import { DEFAULT_SCRIPT, MAX_PLAYERS, MIN_PLAYERS } from "../data/roles.js";
+import { MAX_PLAYERS, MIN_PLAYERS } from "../data/roles.js";
+import { clearHistory, loadHistory } from "../state/history.js";
+import { downloadHistoryExport } from "../state/exportHistory.js";
 import SeatCircle from "./SeatCircle.jsx";
-import { ScriptOptions } from "./ui.jsx";
 
 export default function SetupSeats({ settings, setSettings }) {
   const { state, dispatch } = useStore();
   const [name, setName] = useState("");
   const [bulk, setBulk] = useState("");
   const [showBulk, setShowBulk] = useState(false);
-  const [duplicateError, setDuplicateError] = useState(false);
+  const [historyCount, setHistoryCount] = useState(() => loadHistory().length);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [historyDeleteFailed, setHistoryDeleteFailed] = useState(false);
   const count = state.players.length;
-
-  const hasDuplicateNames = () => {
-    const names = state.players.map((p) => p.name.trim().toLowerCase());
-    return new Set(names).size !== names.length;
-  };
+  const names = state.players.map((p) => p.name.trim().toLowerCase()).filter(Boolean);
+  const hasDuplicateNames = new Set(names).size !== names.length;
 
   const add = (e) => {
     e?.preventDefault();
@@ -30,6 +30,20 @@ export default function SetupSeats({ settings, setSettings }) {
     dispatch({ type: "ADD_PLAYERS", names });
     setBulk("");
     setShowBulk(false);
+  };
+  const deleteHistory = () => {
+    if (clearHistory() === null) {
+      setHistoryDeleteFailed(true);
+      return;
+    }
+    setHistoryCount(loadHistory().length);
+    setHistoryDeleteFailed(false);
+    setConfirmClearHistory(false);
+  };
+  const exportHistory = () => {
+    const history = loadHistory();
+    setHistoryCount(history.length);
+    downloadHistoryExport(history);
   };
 
   return (
@@ -48,7 +62,29 @@ export default function SetupSeats({ settings, setSettings }) {
       </div>
 
       <div className="flex flex-col gap-4">
-        <ScriptPicker />
+        <div className="flex flex-nowrap justify-start gap-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="order-1 whitespace-nowrap bg-transparent px-2 shadow-none hover:bg-transparent"
+            disabled={historyCount === 0}
+            onClick={exportHistory}
+          >
+            <Download /> Exportar historial ({historyCount} {historyCount === 1 ? "partida" : "partidas"})
+          </Button>
+          <Button
+            size="sm"
+            variant="pink"
+            className="order-2 whitespace-nowrap px-2"
+            disabled={historyCount === 0}
+            onClick={() => {
+              setHistoryDeleteFailed(false);
+              setConfirmClearHistory(true);
+            }}
+          >
+            Eliminar historial
+          </Button>
+        </div>
         <Card>
           <CardHeader>
             <CardTitle as="h2">1 · Ronda de Jugadores</CardTitle>
@@ -129,54 +165,55 @@ export default function SetupSeats({ settings, setSettings }) {
         {count < MIN_PLAYERS && <Alert tone="info">Se necesitan al menos {MIN_PLAYERS} jugadores.</Alert>}
         {count > 15 && <Alert tone="warning">ATENCIÓN: El juego base llega hasta 15 jugadores. (Por el momento este app NO tiene la posibilidad de agregar VIAJANTES.)</Alert>}
 
-        <div className="flex flex-col items-center gap-3">
-          <Button
-            size="lg"
-            className="w-full"
-            disabled={count < MIN_PLAYERS}
-            onClick={() => {
-              if (hasDuplicateNames()) {
-                setDuplicateError(true);
-                return;
-              }
+          <div className="flex flex-col items-center gap-3">
+            <Button
+              size="lg"
+              className="w-full"
+              disabled={count < MIN_PLAYERS || hasDuplicateNames}
+              onClick={() => {
+                if (hasDuplicateNames) return;
+                dispatch({ type: "SET", key: "phase", value: "roles" });
+                dispatch({ type: "SET", key: "setupStep", value: "bag" });
+              }}
+            >
+              Siguiente<ArrowRight />
+            </Button>
 
-              setDuplicateError(false);
-              dispatch({ type: "SET", key: "phase", value: "roles" });
-              dispatch({ type: "SET", key: "setupStep", value: "bag" });
-            }}
-          >
-            Siguiente <ArrowRight />
-          </Button>
-
-          {duplicateError && (
-            <Alert tone="warning" className="w-full">
-              <div className="w-full text-center font-semibold">
-                Hay nombres repetidos.
-                <div className="mt-1 text-sm font-normal">
-                  Cada jugador debe tener un nombre diferente.
+            {hasDuplicateNames && (
+              <Alert tone="warning" className="w-full">
+                <div className="w-full text-center font-semibold">
+                  Hay nombres repetidos.
+                  <div className="mt-1 text-sm font-normal">
+                    Cada jugador debe tener un nombre diferente.
+                  </div>
                 </div>
-              </div>
-            </Alert>
-          )}
-        </div>
+              </Alert>
+            )}
+          </div>
       </div>
+      <Dialog
+        open={confirmClearHistory}
+        onOpenChange={(open) => {
+          setConfirmClearHistory(open);
+          if (!open) setHistoryDeleteFailed(false);
+        }}
+        title="¿Eliminar todo el historial?"
+        footer={
+          <div className="flex w-full justify-center gap-4">
+            <Button variant="secondary" onClick={() => setConfirmClearHistory(false)}>Cancelar</Button>
+            <Button variant="pink" onClick={deleteHistory}>Sí, eliminar todo el historial</Button>
+          </div>
+        }
+      >
+        <p className="text-sm">
+          {historyCount === 1 ? "Se eliminará la partida guardada" : `Se eliminarán las ${historyCount} partidas guardadas`} en este dispositivo.<br /><br />
+          ADVERTENCIA: Esta acción no se puede deshacer.
+        </p>
+        {historyDeleteFailed && <p className="mt-2 text-sm font-semibold">No se pudo borrar el historial en este navegador.</p>}
+      </Dialog>
     </div>
   );
 }
 
-/** Elección del guion (Trouble Brewing o Bad Moon Rising). Cambiarlo vacía la bolsa y los roles. */
-function ScriptPicker() {
-  const { state, dispatch } = useStore();
-  const current = state.script ?? DEFAULT_SCRIPT;
-  return (
-    <Card tone="violet">
-      <CardHeader className="pb-2">
-        <CardTitle as="h2">Guion</CardTitle>
-        <CardDescription>¿Con qué roles se juega? Cambiarlo borra la bolsa y los roles ya asignados.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ScriptOptions value={current} onChange={(script) => dispatch({ type: "SET_SCRIPT", script })} />
-      </CardContent>
-    </Card>
-  );
-}
+
+

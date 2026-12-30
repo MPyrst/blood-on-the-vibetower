@@ -15,7 +15,7 @@ export default function GrimoireList({ onOpen }) {
             key={p.id}
             className={cn(
               "flex items-center gap-2 border border-ink px-2 py-1.5 text-sm",
-              !p.alive && !p.fakeDead ? "bg-paper-sunken opacity-75" : isEvil(p) ? "bg-pink-soft" : "bg-blue-soft",
+              !p.alive ? "bg-paper-sunken opacity-75" : isEvil(p) ? "bg-pink-soft" : "bg-blue-soft",
             )}
           >
             <span className="w-5 text-right font-bold text-ink-muted">{i + 1}</span>
@@ -23,8 +23,7 @@ export default function GrimoireList({ onOpen }) {
               <b className={cn(!p.alive && "line-through")}>{p.name}</b>{" "}
               <span className="text-ink-muted">
                 {r?.icon} {r?.name}
-                {["borracho", "lunatic"].includes(p.role) && p.drunkAs ? ` (cree ${ROLES[p.drunkAs].name})` : ""}
-                {p.fakeDead && " 🧟"}
+                {p.role === "borracho" && p.drunkAs ? ` (cree ${ROLES[p.drunkAs].name})` : ""}
               </span>
               {p.notes && <span className="block truncate text-xs text-ink-muted">📝 {p.notes}</span>}
             </button>
@@ -60,3 +59,4 @@ function IconToggle({ on, label, onClick, disabled, children }) {
     </button>
   );
 }
+

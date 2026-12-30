@@ -1,20 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, Badge, Button, Dialog, Tabs, cn } from "@streamuilib/react";
-import { Flag, Moon, RefreshCcw, Sun } from "lucide-react";
+import { Flag, Moon, RefreshCcw, Sun, Volume2, VolumeX } from "lucide-react";
 import { useStore, loadSettings, saveSettings } from "./state/store.jsx";
-import { alivePlayers, isEvil, phaseLabel, scriptOf, votesNeeded, winCheck } from "./state/logic.js";
+import { alivePlayers, isEvil, phaseLabel, votesNeeded, winCheck } from "./state/logic.js";
 import SetupSeats from "./components/SetupSeats.jsx";
 import SetupRoles from "./components/SetupRoles.jsx";
 import SeatCircle from "./components/SeatCircle.jsx";
 import NightAssistant, { nightDecorations, useNight } from "./components/NightAssistant.jsx";
 import DayPanel, { dayDecorations } from "./components/DayPanel.jsx";
-import GrimoireList from "./components/GrimoireList.jsx";
 import { AlertsDialog, PlayerDialog, ShowCard } from "./components/Overlays.jsx";
 import TimerCard, { fmt, useTimerTicker } from "./components/Timer.jsx";
+import { ROLES, TEAM_COLORS } from "./data/roles.js";
+import { SCRIPTS, enabledScriptId } from "./data/scripts.js";
+import { useNightMusic } from "./hooks/useNightMusic.js";
 import GameOver, { FinishGameForm } from "./components/GameOver.jsx";
-import { NewGameForm } from "./components/NewGame.jsx";
-import { teamStyle } from "./components/ui.jsx";
-import { SCRIPTS } from "./data/roles.js";
+import { syncVictoryHistory } from "./state/history.js";
 
 export default function App() {
   const { state } = useStore();
@@ -26,6 +26,23 @@ export default function App() {
     saveSettings(s);
   };
   const ticker = useTimerTicker();
+  const music = useNightMusic(state.phase === "game" && state.isNight, state.phase !== "seats");
+  const gameEnded = !!winCheck(state);
+  const wasGameEnded = useRef(gameEnded);
+  const previousVictory = useRef({ gameId: state.gameId, won: gameEnded || !!state.result });
+  const [victorySaveFailed, setVictorySaveFailed] = useState(false);
+
+  useLayoutEffect(() => {
+    previousVictory.current = syncVictoryHistory(state, previousVictory.current);
+    setVictorySaveFailed(previousVictory.current.saveFailed);
+  }, [state]);
+
+  useEffect(() => {
+    if (wasGameEnded.current && !gameEnded && state.phase === "game") {
+      music.resume();
+    }
+    wasGameEnded.current = gameEnded;
+  }, [gameEnded, state.phase, music.resume]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", !!settings.dark);
@@ -37,7 +54,9 @@ export default function App() {
         <div className="flex min-h-dvh flex-col items-center justify-center gap-6 px-4 py-8">
           <div className="w-full max-w-3xl">
             <h2 className="mb-4 text-center text-3xl font-black">
-              <span className="inline-flex items-center justify-center gap-2">☀️ {phaseLabel(state)}</span>
+              <span className="inline-flex items-center justify-center gap-2">
+                ☀️ {phaseLabel(state)}
+              </span>
             </h2>
 
             <div className="grid grid-cols-2 gap-3 text-center">
@@ -45,25 +64,52 @@ export default function App() {
                 <div className="text-3xl font-black">
                   {alivePlayers(state).length}/{state.players.length}
                 </div>
-                <div className="text-sm font-semibold uppercase text-white/80">Vivos</div>
+                <div className="text-sm font-semibold uppercase text-white/80">
+                  Vivos
+                </div>
               </div>
 
               <div className="border border-ink bg-[#39205F] text-white px-3 py-3 shadow-brutal-sm">
-                <div className="text-3xl font-black">{votesNeeded(state)}</div>
-                <div className="text-sm font-semibold uppercase text-white/80">Votos para ejecutar</div>
+                <div className="text-3xl font-black">
+                  {votesNeeded(state)}
+                </div>
+                <div className="text-sm font-semibold uppercase text-white/80">
+                  Votos para ejecutar
+                </div>
               </div>
             </div>
           </div>
 
-          <TimerCard ticker={ticker} fullscreen onShowBoard={() => setTimerFullscreen(false)} />
+          <TimerCard
+            ticker={ticker}
+            fullscreen
+            onShowBoard={() => setTimerFullscreen(false)}
+          />
         </div>
       ) : (
         <>
-          <Header settings={settings} setSettings={setSettings} ticker={ticker} confirm={confirm} setConfirm={setConfirm} />
+          <Header
+            settings={settings}
+            setSettings={setSettings}
+            ticker={ticker}
+            music={music}
+            confirm={confirm}
+            setConfirm={setConfirm}
+          />
           <main className="mx-auto max-w-[1600px] px-3 pt-4 pb-0 sm:px-5">
             {state.phase === "seats" && <SetupSeats settings={settings} setSettings={setSettings} />}
-            {state.phase === "roles" && <SetupRoles settings={settings} onNewGame={() => setConfirm(true)} />}
-            {state.phase === "game" && <Game settings={settings} ticker={ticker} onEnterTimerFullscreen={() => setTimerFullscreen(true)} />}
+            {state.phase === "roles" && (
+              <SetupRoles settings={settings} onNewGame={() => setConfirm(true)} />
+            )}
+            {state.phase === "game" && (
+              <Game
+                settings={settings}
+                ticker={ticker}
+                music={music}
+                victorySaveFailed={victorySaveFailed}
+                onEnterTimerFullscreen={() => setTimerFullscreen(true)}
+              />
+            )}
             {state.phase === "end" && <GameOver />}
           </main>
           <AlertsDialog />
@@ -75,8 +121,8 @@ export default function App() {
 
 // ---------------------------------------------------------------------------
 
-function Header({ settings, setSettings, ticker, confirm, setConfirm }) {
-  const { state } = useStore();
+function Header({ settings, setSettings, ticker, music, confirm, setConfirm }) {
+  const { state, dispatch } = useStore();
   const [finishing, setFinishing] = useState(false);
   const inGame = state.phase === "game";
 
@@ -89,20 +135,18 @@ function Header({ settings, setSettings, ticker, confirm, setConfirm }) {
           </span>
           <div className="leading-tight">
             <h1 className="text-base font-black sm:text-lg">Blood on the Clocktower</h1>
-            <div className="text-xs text-ink-muted">
-              {SCRIPTS[scriptOf(state)].icon} {SCRIPTS[scriptOf(state)].label}
-            </div>
+            <div className="text-xs text-ink-muted">{SCRIPTS.find((s) => s.id === enabledScriptId(state.scriptId))?.name}</div>
           </div>
-          <Badge tone={!inGame ? "paper" : state.isNight ? "violet" : "orange"} className="ml-2">
-            {state.isNight && inGame ? "🌙 " : inGame ? "☀️ " : ""}
-            {phaseLabel(state)}
-          </Badge>
           {inGame && (ticker.running || ticker.finished) && (
             <Badge tone={ticker.finished ? "pink" : "lime"} className={cn("font-mono tabular-nums", ticker.finished && "timer-flash")}>
               ⏱ {ticker.finished ? "¡TIEMPO!" : fmt(ticker.remaining)}
             </Badge>
           )}
         </div>
+        <Button size="sm" variant={music.status === "blocked" ? "pink" : "secondary"} disabled={music.status === "loading"} onClick={music.toggle} aria-pressed={music.enabled}>
+          {music.status === "blocked" ? <span aria-hidden="true">🔊</span> : music.enabled ? <Volume2 /> : <VolumeX />}
+          {music.status === "loading" ? "Cargando música…" : music.status === "error" ? "Reintentar música" : music.status === "blocked" ? "Activar música automática" : "Música"}
+        </Button>
         <Button size="icon" variant="secondary" className="size-9" aria-label="Modo oscuro" onClick={() => setSettings({ ...settings, dark: !settings.dark })}>
           {settings.dark ? <Sun /> : <Moon />}
         </Button>
@@ -111,17 +155,53 @@ function Header({ settings, setSettings, ticker, confirm, setConfirm }) {
             <Flag /> Terminar
           </Button>
         )}
-        <Button size="sm" variant="pink" onClick={() => setConfirm(true)}>
+        <Button size="sm" variant={state.phase === "end" ? "pink" : "secondary"} onClick={() => setConfirm(true)}>
           <RefreshCcw /> Nueva partida
         </Button>
       </div>
 
-      {/* La key reinicia los formularios cada vez que se abren (con el guion y el ganador actuales). */}
-      <Dialog open={confirm} onOpenChange={setConfirm} title="¿Empezar una nueva partida?">
-        <NewGameForm key={String(confirm)} onDone={() => setConfirm(false)} onCancel={() => setConfirm(false)} />
+      <Dialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title="¿Empezar una nueva partida?"
+        footer={
+              <div className="flex w-full justify-center gap-2">
+                <Button
+                  className="min-w-[200px]"
+                  disabled={!state.players.length}
+                  onClick={() => {
+                    music.stopNow(true);
+                    dispatch({ type: "NEW_GAME", keepPlayers: true });
+                    setConfirm(false);
+                  }}
+                >
+                  Misma ronda
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    music.stopNow(true);
+                    dispatch({ type: "NEW_GAME", keepPlayers: false });
+                    setConfirm(false);
+                  }}
+                >
+                  Borrar todo
+                </Button>
+                <Button variant="secondary" onClick={() => setConfirm(false)}>
+                  Cancelar
+                </Button>
+              </div>
+            }
+      >
+        <p className="text-sm">
+        <b>Misma ronda</b> conserva los nombres de los jugadores y el orden de asientos (después podés reacomodarlos).
+        <br /><br />
+        <b>Borrar todo</b> vuelve a cargar la ronda desde cero.
+      </p>
       </Dialog>
-      <Dialog open={finishing} onOpenChange={setFinishing} title="Terminar la partida" description="Se guardan las métricas y se puede exportar a CSV.">
-        <FinishGameForm key={String(finishing)} onClose={() => setFinishing(false)} />
+      {/* La key reinicia el formulario cada vez que se abre (con el ganador detectado en ese momento). */}
+      <Dialog open={finishing} onOpenChange={setFinishing} title="Terminar la partida" description="Se guarda en el historial con sus métricas.">
+        <FinishGameForm key={String(finishing)} onFinish={music.finish} onClose={() => setFinishing(false)} />
       </Dialog>
     </header>
   );
@@ -129,21 +209,30 @@ function Header({ settings, setSettings, ticker, confirm, setConfirm }) {
 
 // ---------------------------------------------------------------------------
 
-function Game({ settings, ticker, onEnterTimerFullscreen }) {
+function Game({ settings, ticker, music, victorySaveFailed, onEnterTimerFullscreen }) {
   const { state, dispatch } = useStore();
   const [picker, setPicker] = useState(null);
   const [openPlayer, setOpenPlayer] = useState(null);
   const [show, setShow] = useState(null);
   const [exec, setExec] = useState(null);
+  const [dayAbilityPick, setDayAbilityPick] = useState(null);
+  const [dayAbilityTarget, setDayAbilityTarget] = useState(null);
   const night = useNight();
   const winner = winCheck(state);
+  const gameEnded = !!winner;
 
-  const deco = state.isNight ? nightDecorations(state, night.step, night.data) : dayDecorations(state, exec);
+  useEffect(() => {
+    if (!gameEnded) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reducedMotion ? "instant" : "smooth" });
+  }, [gameEnded]);
+
+  const deco = state.isNight ? nightDecorations(state, night.step, night.data) : dayDecorations(state, exec, dayAbilityPick, dayAbilityTarget);
   const alive = alivePlayers(state);
   const evilAlive = alive.filter(isEvil).length;
 
   const onSeatClick = (id) => {
-    if (picker) picker(id);
+    if (picker && !gameEnded) picker(id);
     else setOpenPlayer(id);
   };
 
@@ -154,10 +243,19 @@ function Game({ settings, ticker, onEnterTimerFullscreen }) {
       content: state.isNight ? (
         <NightAssistant setPicker={setPicker} onShow={setShow} />
       ) : (
-        <DayPanel setPicker={setPicker} ticker={ticker} exec={exec} setExec={setExec} onEnterTimerFullscreen={onEnterTimerFullscreen} />
+        <DayPanel
+          setPicker={setPicker}
+          ticker={ticker}
+          exec={exec}
+          setExec={setExec}
+          abilityPick={dayAbilityPick}
+          setAbilityPick={setDayAbilityPick}
+          abilityTarget={dayAbilityTarget}
+          setAbilityTarget={setDayAbilityTarget}
+          onEnterTimerFullscreen={onEnterTimerFullscreen}
+        />
       ),
     },
-    { id: "grim", label: "📜 Grimorio", content: <GrimoireList onOpen={setOpenPlayer} /> },
     { id: "log", label: "🕮 Historial", content: <LogList /> },
   ];
 
@@ -166,21 +264,18 @@ function Game({ settings, ticker, onEnterTimerFullscreen }) {
       {winner && (
         <Alert
           tone={winner.team === "bien" ? "success" : "danger"}
-          title={winner.team === "bien" ? "¡Gana el equipo del Bien!" : "¡Gana el equipo del Mal!"}
-          action={
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => dispatch({ type: "FINISH_GAME", team: winner.team, reason: winner.reason })}>
-                <Flag /> Terminar y ver métricas
-              </Button>
-              {state.winner && (
-                <Button size="sm" variant="secondary" onClick={() => dispatch({ type: "SET_WINNER", winner: null })}>
-                  Deshacer / seguir jugando
-                </Button>
-              )}
-            </div>
-          }
+          icon={null}
+          className="[&>div>p]:text-center [&>div>p]:text-lg [&>div>div]:text-center [&>div>div]:text-base"
+          style={{ "--victory-team": winner.team === "mal" ? "#ef4444" : "#93c5fd", backgroundColor: TEAM_COLORS[winner.team], color: winner.team === "mal" ? "#000" : undefined }}
+          title={winner.team === "bien" ? "¡Ganó el equipo del Bien!" : "¡Ganó el equipo del Mal!"}
         >
-          {winner.reason}
+          <div className="flex flex-col items-center gap-3">
+            <span>{winner.reason}</span>
+            <Button variant="pink" disabled={music.finished} onClick={() => { music.finish(); dispatch({ type: "FINISH_GAME" }); }}>
+              <span aria-hidden="true">🏁</span> Finalizar partida y ver métricas
+            </Button>
+            {victorySaveFailed && <span className="text-sm font-semibold">⚠️ No se pudo guardar esta partida en el historial. Exportala desde métricas antes de iniciar otra.</span>}
+          </div>
         </Alert>
       )}
 
@@ -190,13 +285,15 @@ function Game({ settings, ticker, onEnterTimerFullscreen }) {
             state={state}
             draggable={false}
             colorByTeam={true}
+            showRoles={!settings.hideRoles}
             moveMode={settings.moveMode}
             onMove={(fromId, toId) => dispatch({ type: "MOVE_PLAYER", fromId, toId, mode: settings.moveMode })}
             onSeatClick={onSeatClick}
-            picking={!!picker}
+            picking={!gameEnded && !!picker}
             highlight={deco.highlight}
             selected={deco.selected}
             marks={deco.marks}
+            arrows={deco.arrows}
           >
             <div className="text-3xl leading-none sm:text-4xl" aria-hidden>
               {state.isNight ? "🌙" : "☀️"}
@@ -205,21 +302,62 @@ function Game({ settings, ticker, onEnterTimerFullscreen }) {
             <div className="text-sm text-ink-muted">
               {alive.length} vivos · {state.players.length - alive.length} muertos
             </div>
-            <div className="mt-1 flex gap-1.5">
-              <Badge style={teamStyle("civil")}>Bien {alive.length - evilAlive}</Badge>
-              <Badge style={teamStyle("minion")}>Mal {evilAlive}</Badge>
-            </div>
+            {!settings.hideRoles && (
+              <div className="mt-1 flex gap-1.5">
+                <Badge style={{ backgroundColor: TEAM_COLORS.bien, color: "#171717" }}>
+                  Bien {alive.length - evilAlive}
+                </Badge>
+                <Badge style={{ backgroundColor: TEAM_COLORS.mal, color: "#171717" }}>
+                  Mal {evilAlive}
+                </Badge>
+              </div>
+            )}
             {picker && <div className="mt-2 text-xs font-semibold">Tocá un asiento para elegir</div>}
           </SeatCircle>
         </div>
 
         <aside className="min-w-0">
-          <Tabs items={tabs} label="Panel del moderador" />
+          <ModeratorTabs items={tabs} />
         </aside>
       </div>
 
       {openPlayer && <PlayerDialog playerId={openPlayer} onClose={() => setOpenPlayer(null)} />}
       <ShowCard content={show} onClose={() => setShow(null)} />
+    </div>
+  );
+}
+
+function ModeratorTabs({ items }) {
+  const panelRef = useRef(null);
+  useEffect(() => {
+    const blockHistoryArrows = (event) => {
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+      const activeTab = panelRef.current?.querySelector('[role="tab"][aria-selected="true"]');
+      if (!activeTab?.getAttribute("aria-controls")?.endsWith("-panel-log")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", blockHistoryArrows, true);
+    return () => window.removeEventListener("keydown", blockHistoryArrows, true);
+  }, []);
+  return (
+    <div
+      ref={panelRef}
+      onClickCapture={(event) => {
+        const tab = event.target.closest?.('[role="tab"]');
+        if (!tab?.getAttribute("aria-controls")?.endsWith("-panel-phase")) return;
+        requestAnimationFrame(() => {
+          panelRef.current?.querySelector('[role="tabpanel"]:not([hidden])')?.focus({ preventScroll: true });
+        });
+      }}
+      onKeyDownCapture={(event) => {
+        if (event.target.closest?.('[role="tablist"]') && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
+      <Tabs items={items} label="Panel del moderador" className="[&>div:first-child>button]:flex-1 [&>div:first-child>button]:text-base" />
     </div>
   );
 }
@@ -239,3 +377,4 @@ function LogList() {
     </ol>
   );
 }
+

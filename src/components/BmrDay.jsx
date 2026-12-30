@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@streamuilib/react";
 import { useStore } from "../state/store.jsx";
+import { ROLES } from "../data/roles.js";
 import { byId, diedOnDay, holdersOf, isImpaired, nameOf } from "../state/logic.js";
 import { devilsAdvocateProtection, survivedExecutionText } from "../state/bmr.js";
 import { DeathResolver } from "./nightUi.jsx";
@@ -26,11 +27,11 @@ function StatusBanner() {
   if (state.mastermind) {
     notes.push(
       state.day > state.mastermind.day
-        ? "🧠 Día extra de la Mente Maestra: si ejecutan a alguien, su equipo pierde. Si no hay ejecución, gana el Bien."
-        : "🧠 La Mente Maestra mantiene viva la partida: se juega una noche y un día más.",
+        ? "🧠 Día extra del Mastermind: si ejecutan a alguien, su equipo pierde. Si no hay ejecución, gana el Bien."
+        : "🧠 El Mastermind mantiene viva la partida: se juega una noche y un día más.",
     );
   }
-  if (state.minstrel) notes.push(`🪕 Todos menos el Juglar están borrachos hasta el atardecer${state.minstrel.day === state.day ? " de mañana" : ""}.`);
+  if (state.minstrel) notes.push(`${ROLES.minstrel.icon} Todos menos el Juglar están borrachos hasta el atardecer${state.minstrel.day === state.day ? " de mañana" : ""}.`);
   const da = devilsAdvocateProtection(state, state.day);
   if (da) notes.push(`⚖️ Si hoy ejecutan a ${nameOf(state, da.target)}, no muere (Abogado del Diablo).`);
   const died = diedOnDay(state, state.day);
@@ -58,7 +59,7 @@ function MoonchildCard() {
   if (mc.target) {
     return (
       <p className="text-sm text-ink-muted">
-        🌙 {child?.name} (Hijo de la Luna) eligió a {nameOf(state, mc.target)}: se resuelve esta noche.{" "}
+        {ROLES.moonchild.icon} {child?.name} (Hija de la Luna) eligió a {nameOf(state, mc.target)}: se resuelve esta noche.{" "}
         <button type="button" className="cursor-pointer underline" onClick={() => dispatch({ type: "SET", key: "moonchild", value: { ...mc, target: null, good: null, day: null } })}>
           Cambiar
         </button>
@@ -68,7 +69,7 @@ function MoonchildCard() {
   return (
     <Card tone="violet">
       <CardHeader className="pb-2">
-        <CardTitle>🌙 Hijo de la Luna ({child?.name})</CardTitle>
+        <CardTitle>{ROLES.moonchild.icon} Hija de la Luna ({child?.name})</CardTitle>
         <CardDescription>Murió: debe elegir públicamente a un jugador vivo. Si es bueno, muere esta noche.</CardDescription>
       </CardHeader>
       <CardContent className="flex gap-2">
@@ -112,7 +113,7 @@ function TinkerCard() {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle>🔧 Hojalatero ({tinker.name})</CardTitle>
+        <CardTitle>🔧 Tinker ({tinker.name})</CardTitle>
         <CardDescription>Puede morir en cualquier momento, si querés. De día se anuncia enseguida. No lo mates si eso termina la partida.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -120,7 +121,7 @@ function TinkerCard() {
           <DeathResolver targetId={tinker.id} cause="hojalatero" />
         ) : (
           <Button variant="secondary" onClick={() => setOpen(true)}>
-            Matar al Hojalatero ahora
+            Matar al Tinker ahora
           </Button>
         )}
       </CardContent>

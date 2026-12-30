@@ -25,28 +25,31 @@ function tone(freq, start, dur, type = "square", gain = 0.18) {
   o.stop(start + dur + 0.02);
 }
 
+/** Alarma de fin de tiempo: campanadas de reloj + pitidos. */
+
 /** Alarma de fin de tiempo: melodía breve y discreta. */
 export function playAlarm() {
   unlockAudio();
   if (!ctx) return;
 
   const t = ctx.currentTime + 0.05;
-  // Sol, Si, Re, Si, La, Sol (frecuencias en Hz) y duración de cada nota.
   const notes = [
-    [392.0, 0.45],
+    [392.00, 0.45],
     [493.88, 0.45],
     [587.33, 0.45],
     [493.88, 0.45],
-    [440.0, 0.45],
-    [392.0, 0.45],
+    [440.00, 0.45],
+    [392.00, 0.45],
   ];
 
   let offset = 0;
   for (const [freq, dur] of notes) {
-    tone(freq, t + offset, dur, "sine", 0.1);
+    tone(freq, t + offset, dur, "sine", 0.10);
     offset += dur + 0.04;
   }
 }
+
+
 
 export function playTick() {
   unlockAudio();

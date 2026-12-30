@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, cn } from "@streamuilib/react";
-import { Download, Flag, Undo2 } from "lucide-react";
+import { Download, Flag, Gavel } from "lucide-react";
 import { useStore } from "../state/store.jsx";
 import { causeLabel, roleName, winCheck } from "../state/logic.js";
 import {
   deathsOf,
+  demonAttackCounts,
   eventPhase,
   exportFileName,
   exportFiles,
   formatDuration,
   gameRecord,
-  isoLocal,
   phaseName,
   phaseOrder,
   phaseStats,
@@ -19,17 +19,17 @@ import {
 import { clearHistory, loadHistory, removeGame, saveGame } from "../state/history.js";
 import { makeZip } from "../lib/zip.js";
 import { downloadBlob } from "../lib/download.js";
-import { ROLES, SCRIPTS, TEAMS } from "../data/roles.js";
-import { NewGameForm } from "./NewGame.jsx";
-import { GameInfoFields } from "./GameInfo.jsx";
-import { teamStyle } from "./ui.jsx";
+import { downloadHistoryExport } from "../state/exportHistory.js";
+import { ROLES, TEAMS, TEAM_COLORS } from "../data/roles.js";
 
-// Bien y Mal se pintan con el color de civiles y de demonios.
-const sideTeam = (good) => (good ? "civil" : "demonio");
+const teamStyle = (team) => ({ backgroundColor: TEAMS[team].color, color: "#171717" });
+
+// Bien y Mal se pintan con los colores definidos para cada equipo.
+const sideTeam = (good) => (good ? "civil" : "minion");
 const sideLabel = (good) => (good ? "Bien" : "Mal");
 
 /** Para terminar la partida a mano: quién ganó y por qué (si la app detectó un ganador, viene propuesto). */
-export function FinishGameForm({ onClose }) {
+export function FinishGameForm({ onFinish, onClose }) {
   const { state, dispatch } = useStore();
   const detected = winCheck(state);
   const [team, setTeam] = useState(detected?.team ?? null);
@@ -67,6 +67,7 @@ export function FinishGameForm({ onClose }) {
         <Button
           disabled={!team}
           onClick={() => {
+            onFinish?.();
             dispatch({ type: "FINISH_GAME", team, reason });
             onClose();
           }}
@@ -78,33 +79,47 @@ export function FinishGameForm({ onClose }) {
   );
 }
 
-/** Pantalla del final: resultado, métricas, exportación a CSV y nueva partida. */
+/** Pantalla del final: resultado, métricas y exportación a CSV. */
 export default function GameOver() {
   const { state, dispatch } = useStore();
   const record = useMemo(() => gameRecord(state), [state]);
   const [history, setHistory] = useState(loadHistory);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
   // Partidas viejas que se borraron del historial por falta de espacio (null: esta no se pudo guardar).
   const [trimmed, setTrimmed] = useState(0);
 
-  // Al terminar, la partida se guarda en el historial (una vez por cierre, aunque el estado siga cambiando),
-  // y otra vez si se corrige quién moderó o dónde se jugó.
+  // Al entrar en estadísticas se actualiza el registro, incluidos el evento de finalización y los datos de la partida.
   const saved = useRef(null);
   useEffect(() => {
+    if (state.historyExcluded) return;
     const key = JSON.stringify([record.id, record.endedAt, record.moderator, record.location]);
     if (saved.current === key) return;
     saved.current = key;
     setTrimmed(saveGame(record));
     setHistory(loadHistory());
-  }, [record]);
+  }, [record, state.historyExcluded]);
 
-  const exportGame = () => downloadBlob(exportFileName(record), makeZip(exportFiles([record])));
-  const exportHistory = () => downloadBlob(`botc-historial-${isoLocal(Date.now()).slice(0, 10)}.zip`, makeZip(exportFiles(history)));
-  const reopen = () => {
-    removeGame(record.id);
-    dispatch({ type: "REOPEN_GAME" });
+  const exportGame = () => {
+    const at = Date.now();
+    downloadBlob(exportFileName("partida-única", at), makeZip(exportFiles([record]), new Date(at)));
   };
-
+  const exportHistory = () => {
+    downloadHistoryExport(history);
+  };
+  const deleteHistory = (all) => {
+    const result = all ? clearHistory() : removeGame(record.id);
+    if (result === null) {
+      setDeleteFailed(true);
+      return;
+    }
+    dispatch({ type: "EXCLUDE_FROM_HISTORY" });
+    setHistory(loadHistory());
+    setConfirmClear(false);
+    setDeleteFailed(false);
+    setTrimmed(0);
+  };
+  const currentSaved = history.some((game) => game.id === record.id);
   return (
     <div className="grid gap-6 pb-8 lg:grid-cols-[minmax(0,1fr)_420px]">
       <div className="flex min-w-0 flex-col gap-4">
@@ -123,19 +138,15 @@ export default function GameOver() {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle as="h2">Exportar</CardTitle>
-            <CardDescription>
-              Un ZIP con 6 tablas CSV unidas por <code>partida_id</code>: partidas, jugadores, fases, muertes, acciones nocturnas y eventos.
-            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <GameInfoFields className="mb-1" />
-            <Button size="lg" onClick={exportGame}>
-              <Download /> Exportar esta partida
-            </Button>
-            <Button variant="secondary" disabled={!history.length} onClick={exportHistory}>
+            <Button size="lg" variant="primary" className="h-14" disabled={!history.length} onClick={exportHistory}>
               <Download /> Exportar historial ({history.length} {history.length === 1 ? "partida" : "partidas"})
             </Button>
-            <p className="text-xs text-ink-muted">Las partidas terminadas quedan guardadas en este dispositivo (las últimas 200).</p>
+            <Button size="lg" variant="secondary" className="h-10" onClick={exportGame}>
+              <Download /> Exportar esta partida
+            </Button>
+            <p className="text-xs text-ink-muted">Las partidas finalizadas quedan guardadas en este dispositivo (las últimas 200).</p>
             {trimmed === null ? (
               <p className="text-xs font-semibold">⚠️ No hay espacio en el navegador: esta partida no quedó en el historial. Exportala ahora.</p>
             ) : (
@@ -146,48 +157,25 @@ export default function GameOver() {
                 </p>
               )
             )}
+            {deleteFailed && <p className="text-xs font-semibold">⚠️ No se pudo borrar el historial en este navegador.</p>}
             {history.length > 0 &&
               (confirmClear ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold">¿Borrar las {history.length} partidas guardadas?</span>
-                  <Button
-                    size="sm"
-                    variant="pink"
-                    onClick={() => {
-                      clearHistory();
-                      setHistory([]);
-                      setConfirmClear(false);
-                    }}
-                  >
-                    Sí, borrar
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => setConfirmClear(false)}>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="mb-1 w-full text-xs font-semibold">¿Qué querés eliminar?</span>
+                  <Button size="sm" variant="secondary" className="min-w-[100px]" onClick={() => setConfirmClear(false)}>
                     Cancelar
                   </Button>
+                  <Button size="sm" variant="pink" onClick={() => deleteHistory(true)}>Todo el historial</Button>
+                  {currentSaved && <Button size="sm" variant="secondary" onClick={() => deleteHistory(false)}>Solo esta partida</Button>}
                 </div>
               ) : (
                 <button type="button" className="cursor-pointer self-start text-xs underline" onClick={() => setConfirmClear(true)}>
-                  Borrar historial…
+                  Eliminar historial…
                 </button>
               ))}
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle as="h2">Nueva partida</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <NewGameForm />
-          </CardContent>
-        </Card>
-
-        <div className="flex flex-col gap-1">
-          <Button variant="secondary" onClick={reopen}>
-            <Undo2 /> Volver a la partida
-          </Button>
-          <span className="text-center text-xs text-ink-muted">Si la terminaste por error. Se quita del historial hasta que la vuelvas a terminar.</span>
-        </div>
       </aside>
     </div>
   );
@@ -199,39 +187,51 @@ function ResultBanner({ record }) {
   const good = record.winner === "bien";
   const day = record.endedAt ? new Date(record.endedAt).toLocaleDateString("es-AR") : null;
   const time = (ms) => (ms ? new Date(ms).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "?");
+  const details = [
+    day && `${day} · de ${time(record.startedAt)} a ${time(record.endedAt)}`,
+    record.location && `📍 ${record.location}`,
+    record.moderator && `💻 ${record.moderator}`,
+    record.scriptName,
+  ].filter(Boolean).join(" · ");
   return (
-    <div className="flex flex-col gap-1 border border-ink px-5 py-4 shadow-brutal-sm" style={teamStyle(sideTeam(good))}>
+    <div className="flex flex-col gap-1 border border-ink px-5 py-4 text-center shadow-brutal-sm" style={teamStyle(sideTeam(good))}>
       <h2 className="text-3xl font-black">🏆 ¡Ganó el {sideLabel(good)}!</h2>
       <p className="text-lg">{record.reason}</p>
-      <p className="text-sm">
-        {SCRIPTS[record.script].icon} {record.scriptName}
-        {day && ` · ${day} · ${time(record.startedAt)} a ${time(record.endedAt)}`}
-        {record.location && ` · ${record.location}`}
-        {record.moderator && ` · Moderó ${record.moderator}`}
-      </p>
+      <p className="text-sm">{details}</p>
     </div>
   );
 }
 
 function StatTile({ label, value, detail }) {
   return (
-    <div className="flex flex-col border border-ink bg-paper-raised px-3 py-2 shadow-brutal-sm">
+    <div className="flex flex-col border border-ink bg-paper-raised px-3 py-2 shadow-brutal-sm first:px-2">
       <span className="text-sm text-ink-muted">{label}</span>
-      <span className="text-3xl leading-tight font-black">{value}</span>
-      {detail && <span className="text-xs text-ink-muted">{detail}</span>}
+      <span className="text-3xl leading-tight font-black whitespace-nowrap">{value}</span>
+      {detail && <span className="text-[13px] text-ink-muted">{detail}</span>}
     </div>
   );
+}
+
+function formatHoursMinutes(ms) {
+  if (ms == null) return "—";
+  const totalMinutes = Math.max(0, Math.floor(ms / 60000));
+  if (totalMinutes < 60) return `${totalMinutes} ${totalMinutes === 1 ? "minuto" : "minutos"}`;
+  return `${Math.floor(totalMinutes / 60)} h ${totalMinutes % 60} min`;
 }
 
 function KpiRow({ record }) {
   const alive = record.players.filter((p) => p.alive).length;
   const died = record.executions.filter((e) => e.effect === "kill").length;
+  const demonAttacks = demonAttackCounts(record);
+  const deathsLabel = (count) => `(${count} ${count === 1 ? "muerte" : "muertes"})`;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <StatTile label="Duración" value={formatDuration(record.durationMs)} />
-      <StatTile label="Días" value={record.days} detail={`${record.nights} ${record.nights === 1 ? "noche" : "noches"}`} />
-      <StatTile label="Sobrevivientes" value={`${alive}/${record.players.length}`} />
-      <StatTile label="Ejecuciones" value={record.executions.length} detail={record.executions.length ? `${died} con muerte` : null} />
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-[minmax(10.5rem,1.35fr)_repeat(5,minmax(0,1fr))]">
+      <StatTile label="Duración" value={formatHoursMinutes(record.durationMs)} />
+      <StatTile label="Días" value={record.days} />
+      <StatTile label="Noches" value={record.nights} />
+      <StatTile label="Jugadores Vivos" value={`${alive}/${record.players.length}`} />
+      <StatTile label="Ejecuciones" value={record.executions.length} detail={deathsLabel(died)} />
+      <StatTile label="Ataques del Demonio" value={demonAttacks.total} detail={deathsLabel(demonAttacks.withDeath)} />
     </div>
   );
 }
@@ -252,16 +252,25 @@ function PlayersTable({ record }) {
   const sides = [true, false].map((good) => {
     const list = record.players.filter((p) => p.finalGood === good);
     const alive = list.filter((p) => p.alive).length;
-    return `${sideLabel(good)}: ${list.length} (${alive} ${alive === 1 ? "vivo" : "vivos"})`;
+    return { good, total: list.length, alive };
   });
   return (
     <Card>
       <CardHeader className="pb-2">
         <CardTitle as="h2">Jugadores</CardTitle>
-        <CardDescription>{sides.join(" · ")}</CardDescription>
+        <CardDescription className="flex flex-wrap items-center gap-2">
+          {sides.map(({ good, total, alive }, index) => (
+            <span key={String(good)} className="inline-flex items-center gap-1.5">
+              <span className="inline-block size-3 border border-ink" style={{ backgroundColor: TEAM_COLORS[good ? "bien" : "mal"] }} aria-hidden />
+              <strong className="font-bold text-ink">{sideLabel(good)}: {total}</strong>
+              <span>({alive} {alive === 1 ? "vivo" : "vivos"})</span>
+              {index === 0 && <span className="ml-1">·</span>}
+            </span>
+          ))}
+        </CardDescription>
       </CardHeader>
       <CardContent className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-sm">
+        <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="border-b border-ink text-left text-xs text-ink-muted uppercase">
               <th className="py-1.5 pr-2 font-semibold">#</th>
@@ -269,7 +278,8 @@ function PlayersTable({ record }) {
               <th className="py-1.5 pr-2 font-semibold">Rol</th>
               <th className="py-1.5 pr-2 font-semibold">Equipo</th>
               <th className="py-1.5 pr-2 font-semibold">Resultado</th>
-              <th className="py-1.5 font-semibold">Al final</th>
+              <th className="py-1.5 pr-2 font-semibold">Vivo / Muerto</th>
+              <th className="py-1.5 font-semibold">Cómo murió</th>
             </tr>
           </thead>
           <tbody>
@@ -292,7 +302,8 @@ function PlayersTable({ record }) {
                   {p.startGood != null && p.finalGood !== p.startGood && <span className="text-ink-muted"> (antes {sideLabel(p.startGood)})</span>}
                 </td>
                 <td className="py-1.5 pr-2 font-semibold">{p.won == null ? "—" : p.won ? "🏆 Ganó" : "Perdió"}</td>
-                <td className="py-1.5">{p.alive ? "Vivo" : p.death ? `💀 ${phaseName(p.death.night, p.death.n)}: ${causeLabel(p.death.cause)}` : "💀 Muerto"}</td>
+                <td className="py-1.5 pr-2">{p.alive ? "Vivo" : "💀 Muerto"}</td>
+                <td className="py-1.5">{!p.alive && p.death ? `${phaseName(p.death.night, p.death.n)}: ${causeLabel(p.death.cause)}` : "—"}</td>
               </tr>
             ))}
           </tbody>
@@ -311,7 +322,7 @@ function PhaseDurations({ record }) {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle as="h2">Duración y muertes por fase</CardTitle>
+        <CardTitle as="h2">Duración por fase</CardTitle>
         {phases.length > 0 && (
           <CardDescription>
             Noches: {formatDuration(record.nightsMs)} · Días: {formatDuration(record.daysMs)}
@@ -336,8 +347,8 @@ function PhaseDurations({ record }) {
                   </span>
                   <span className="block h-3">
                     <span
-                      className="block h-3 rounded-r-[4px]"
-                      style={{ width: `${max ? (ph.ms / max) * 100 : 0}%`, minWidth: ph.ms ? 2 : 0, backgroundColor: "var(--chart-1)" }}
+                      className="block h-3 rounded-r-[4px] bg-blue"
+                      style={{ width: `${max ? (ph.ms / max) * 100 : 0}%`, minWidth: ph.ms ? 2 : 0 }}
                     />
                   </span>
                   <span className="text-right tabular-nums">{shortMinutes(ph.ms)}</span>
@@ -377,8 +388,8 @@ function Timeline({ record }) {
         order: phaseOrder(false, e.day),
         at: e.at ?? 0,
         phase: phaseName(false, e.day),
-        icon: "⚖️",
-        text: `${p?.name ?? "?"} (${roleName(p?.finalRole)}) fue ejecutado${note ? ` y ${note}` : ""}`,
+        icon: <Gavel className="inline size-4 align-text-bottom" />,
+        text: `${p?.name ?? "?"} (${roleName(e.role ?? p?.finalRole)}) fue ejecutado${note ? ` y ${note}` : ""}`,
       };
     }),
     // Las muertes por ejecución ya están arriba.
@@ -421,24 +432,25 @@ function Timeline({ record }) {
   );
 }
 
-/** Pasos seguidos de la misma noche y el mismo rol se muestran en una línea. */
+/** Pasos seguidos de la misma noche, el mismo rol y el mismo jugador se muestran en una línea. */
 function groupBySteps(actions) {
   const groups = [];
   for (const a of actions) {
     const last = groups.at(-1);
-    if (last && last.night === a.night && last.step === a.step) last.items.push(a);
+    if (last && last.night === a.night && last.step === a.step && last.actor === a.actor) last.items.push(a);
     else groups.push({ night: a.night, step: a.step, actor: a.actor, actorRole: a.actorRole, sober: a.sober, items: [a] });
   }
   return groups;
 }
 
-/** Quién eligió a quién cada noche (lo mismo que acciones_nocturnas.csv). */
+/** Quién eligió a quién cada noche (un resumen de acciones_nocturnas.csv). */
 function NightActions({ record }) {
   const actions = record.nightActions ?? [];
   const nights = [...new Set(actions.map((a) => a.night))];
   const name = (seat) => record.players[seat - 1]?.name ?? "?";
   const target = (a) => {
     if (a.slot === "nadie") return "nadie";
+    if (a.slot === "información") return null; // no elige a nadie: va en el detalle
     const who = a.target ? name(a.target) : "—";
     const slot = a.slot === "target" ? "" : `${slotLabel(a.slot)}: `;
     return `${slot}${who}${a.result ? ` (${a.result})` : ""}`;
@@ -459,7 +471,10 @@ function NightActions({ record }) {
                 <h3 className="text-sm font-black">🌙 Noche {n}</h3>
                 <ul className="flex flex-col">
                   {groupBySteps(actions.filter((a) => a.night === n)).map((g, i) => {
-                    const details = [...new Set(g.items.map((a) => a.detail).filter(Boolean))];
+                    const parts = [
+                      g.items.map(target).filter(Boolean).join(", "),
+                      ...new Set(g.items.map((a) => a.detail?.replaceAll("|", " · ")).filter(Boolean)),
+                    ].filter(Boolean);
                     return (
                       <li key={i} className="border-b border-ink/15 py-1 text-sm">
                         <span aria-hidden>{icon(g.step)}</span> <b>{roleName(g.step)}</b>
@@ -471,9 +486,7 @@ function NightActions({ record }) {
                           </>
                         )}
                         {g.sober === false && <span title="Borracho o envenenado al elegir"> 🍺</span>}
-                        {" → "}
-                        {g.items.map(target).join(", ")}
-                        {details.length > 0 && <span className="text-ink-muted"> · {details.join(" · ")}</span>}
+                        {parts.length > 0 && <> → {parts.join(" · ")}</>}
                       </li>
                     );
                   })}
@@ -489,12 +502,13 @@ function NightActions({ record }) {
 
 /** El Historial de la partida, desplegable (lo mismo que eventos.csv). */
 function EventLog({ record }) {
+  const [expanded, setExpanded] = useState(false);
   const events = record.events ?? [];
   if (!events.length) return null;
   return (
     <Card>
       <CardContent className="pt-4">
-        <details>
+        <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
           <summary className="cursor-pointer text-lg font-black">Historial completo ({events.length} eventos)</summary>
           <ol className="mt-2 flex max-h-[60vh] flex-col gap-1 overflow-auto">
             {events.map((e, i) => (

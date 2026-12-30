@@ -19,7 +19,7 @@ import {
 export const working = (state, p) => !!p && p.alive && !isImpaired(p, state);
 const workingHolder = (state, roleId) => holdersOf(state, roleId).find((p) => working(state, p)) ?? null;
 
-/** La Señora del Té que protege a este jugador (sus 2 vecinos vivos son buenos), si hay. */
+/** La Dama del Té que protege a este jugador (sus 2 vecinos vivos son buenos), si hay. */
 export function teaLadyProtector(state, id) {
   for (const tl of holdersOf(state, "tealady")) {
     if (!working(state, tl)) continue;
@@ -33,7 +33,7 @@ export function teaLadyProtector(state, id) {
 export function innkeeperSafe(state, n) {
   const d = nightData(state, n, "innkeeper");
   const inn = holdersOf(state, "innkeeper")[0];
-  if (!inn || d.sober === false || !d.p1) return [];
+  if (!working(state, inn) || d.sober === false || !d.p1) return [];
   // Si el Posadero se eligió a sí mismo y quedó borracho, la protección no funciona.
   if (d.drunk && d.drunk === inn.id) return [];
   return [d.p1, d.p2].filter(Boolean);
@@ -43,7 +43,7 @@ export function innkeeperSafe(state, n) {
 export function devilsAdvocateProtection(state, day) {
   const d = nightData(state, day, "devilsadvocate");
   if (!d.target || d.sober === false) return null;
-  const da = holdersOf(state, "devilsadvocate").find((p) => p.alive);
+  const da = holdersOf(state, "devilsadvocate").find((p) => working(state, p));
   if (!da) return null;
   return { target: d.target, by: da };
 }
@@ -52,7 +52,8 @@ export function devilsAdvocateProtection(state, day) {
 export function exorcistBlocks(state, n) {
   const d = nightData(state, n, "exorcist");
   const t = byId(state, d.target);
-  return !!t && isDemon(t) && d.sober !== false;
+  const exorcist = holdersOf(state, "exorcist").find((p) => working(state, p));
+  return !!t && !!exorcist && isDemon(t) && d.sober !== false;
 }
 
 export const isProtectedTonight = (state, id) => state.isNight && innkeeperSafe(state, state.night).includes(id);
@@ -80,7 +81,7 @@ export function deathCheck(state, id, cause) {
 
   if (p.role === "sailor" && !isImpaired(p, state)) return r("survives", "none", "Es el Marinero y está sobrio: no puede morir.");
   const tl = teaLadyProtector(state, id);
-  if (tl) return r("survives", "none", `Es vecino de la Señora del Té (${tl.name}) y sus 2 vecinos son buenos: no puede morir.`);
+  if (tl) return r("survives", "none", `Es vecino de la Dama del Té (${tl.name}) y sus 2 vecinos son buenos: no puede morir.`);
   if (isProtectedTonight(state, id)) return r("survives", "none", "El Posadero lo protegió esta noche: no puede morir.");
 
   let effect = "kill";
@@ -106,7 +107,7 @@ export function deathCheck(state, id, cause) {
 /** Texto para anunciar el resultado de una ejecución sin revelar el motivo. */
 export const survivedExecutionText = "Anunciá: «fue ejecutado, pero no muere». No digas por qué.";
 
-/** Jugadores que despertaron esta noche por su propia habilidad (para la Mucama). */
+/** Jugadores que despertaron esta noche por su propia habilidad (para la Sirvienta). */
 export function wokeTonight(state, n, id) {
   const woke = state.nights?.[n]?.woke ?? {};
   return Object.entries(woke)
@@ -130,16 +131,16 @@ export function statusMarks(state, p, showRoles = true) {
   if (p.spent && p.role && ["fool", "courtier", "professor", "assassin", "zombuul"].includes(p.role)) items.push(["⛔", "Ya usó su habilidad"]);
   if (p.alignment && p.role) {
     const def = isGoodByTeam(p);
-    if ((p.alignment === "good") !== def) items.push(["🔄", p.alignment === "good" ? "Ahora es Bueno" : "Ahora es Malvado"]);
+    if ((p.alignment === "bien") !== def) items.push(["🔄", p.alignment === "bien" ? "Ahora es Bueno" : "Ahora es Malvado"]);
   }
-  if (p.alive && teaLadyProtector(state, p.id)) items.push(["☕", "No puede morir (Señora del Té)"]);
+  if (p.alive && teaLadyProtector(state, p.id)) items.push(["☕", "No puede morir (Dama del Té)"]);
   if (isProtectedTonight(state, p.id)) items.push(["🛏️", "Protegido por el Posadero esta noche"]);
   if (!state.isNight) {
     const da = devilsAdvocateProtection(state, state.day);
     if (da?.target === p.id) items.push(["🛡️", "Si lo ejecutan hoy, no muere (Abogado del Diablo)"]);
   }
   if (p.role === "po" && state.poCharged) items.push(["⚡", "El Po elige a 3 la próxima vez"]);
-  if (state.moonchild?.target === p.id) items.push(["🌙", "Elegido por el Hijo de la Luna"]);
+  if (state.moonchild?.target === p.id) items.push([ROLES.moonchild.icon, "Elegido por la Hija de la Luna"]);
   return items;
 }
 

@@ -2,7 +2,8 @@
 import { Alert, Button } from "@streamuilib/react";
 import { Shuffle } from "lucide-react";
 import { useStore } from "../state/store.jsx";
-import { ROLES, scriptRoleIds } from "../data/roles.js";
+import { ROLES } from "../data/roles.js";
+import { scriptRoles } from "../data/scripts.js";
 import {
   LUNATIC_PICKS,
   byId,
@@ -22,10 +23,12 @@ import {
   teamOf,
 } from "../state/logic.js";
 import { exorcistBlocks, innkeeperSafe, outsidersInPlay, wokeTonight } from "../state/bmr.js";
-import { DeathResolver, ImpairedNote, Instruction, NumberDial, ShowButton, SlotPicker } from "./nightUi.jsx";
+import { DeathResolver, ImpairedNote, Instruction, ShowButton, SlotPicker } from "./nightUi.jsx";
+import { CalculatedChoice } from "./CalculatedChoice.jsx";
 import { PlayerSelect, RoleChip, RoleSelect } from "./ui.jsx";
 
 export const BMR_DEMONS = ["zombuul", "pukka", "shabaloth", "po"];
+const scriptRoleIds = () => scriptRoles("bad-moon-rising");
 
 /** Pasos donde un jugador elige a otro con su habilidad: si elige al Matón, se dispara el Matón. */
 export const GOON_TRIGGER_STEPS = new Set([
@@ -68,13 +71,19 @@ export function bmrSlots(state, step, d, n) {
   const id = step.id;
   if (BMR_DEMONS.includes(id) && exorcistBlocks(state, n)) return [];
   if (id === "po") return poCharged(state, d) ? ["p1", "p2", "p3"] : ["target"];
-  if (id === "lunatic") {
-    if (n === 1) {
+  if (id === "_revived_first_night" && state.nights[n]?.revivedRoles?.some((entry) => entry.roleId === "lunatic")) {
+    const minions = state.players.filter((p) => teamOf(p) === "minion").length;
+    return Array.from({ length: Math.max(1, minions) }, (_, i) => `m${i + 1}`);
+  }
+  if (id === "_lunatic_info" || id.startsWith("_lunatic_")) {
+    if (id === "_lunatic_info") {
       const minions = state.players.filter((p) => teamOf(p) === "minion").length;
       return Array.from({ length: Math.max(1, minions) }, (_, i) => `m${i + 1}`);
     }
+    if (id === "_lunatic_po" && d.mode === "none") return [];
     const lun = byId(state, step.holders?.[0]);
-    return Array.from({ length: LUNATIC_PICKS[lun?.drunkAs] ?? 1 }, (_, i) => `c${i + 1}`);
+    const count = lun?.drunkAs === "po" ? ((d.wasCharged ?? state.lunaticPoCharged) ? 3 : 1) : LUNATIC_PICKS[lun?.drunkAs] ?? 1;
+    return Array.from({ length: count }, (_, i) => `c${i + 1}`);
   }
   if (id === "godfather" && n === 1) return [];
   if (id === "professor" && d.used) return [];
@@ -85,7 +94,7 @@ export function bmrSlots(state, step, d, n) {
 export function bmrMarks(state, n, add) {
   const data = state.nights[n]?.data ?? {};
   for (const id of innkeeperSafe(state, n)) add(id, ["🛏️", "Protegido por el Posadero esta noche"]);
-  add(data.exorcist?.target, ["✝️", "Elegido por el Exorcista"]);
+  add(data.exorcist?.target, [ROLES.exorcist.icon, "Elegido por el Exorcista"]);
   add(data.devilsadvocate?.target, ["⚖️", "Elegido por el Abogado del Diablo"]);
   add(data.sailor?.target, ["⚓", "Elegido por el Marinero"]);
   for (const k of ["target", "p1", "p2", "p3"]) {
@@ -104,6 +113,23 @@ export function BmrStepBody({ step, d, patch, sp, onShow, holders, n }) {
   const alive = holders.filter(isAliveReally);
   const holder = alive[0] ?? holders[0];
   const props = { step, d, patch, sp, onShow, holders, alive, holder, n, state };
+  if (step.id === "_lunatic_info") return <LunaticFirstNight {...props} />;
+  if (step.id.startsWith("_lunatic_")) return <LunaticStep {...props} />;
+  if (step.id === "_demon_lunatic") return <LunaticDemonInfo state={state} />;
+  if (step.id === "_revived_first_night") {
+    const revived = state.nights[n]?.revivedRoles ?? [];
+    return <div className="flex flex-col gap-3">
+      {revived.map(({ playerId, roleId }) => {
+        const player = byId(state, playerId);
+        if (!player || !isAliveReally(player) || player.role !== roleId) return null;
+        return <div key={`${playerId}-${roleId}`} className="border border-ink p-2">
+          <BmrStepBody step={{ id: roleId === "lunatic" ? "_lunatic_info" : roleId, holders: [playerId] }}
+            d={d} patch={patch} sp={sp} onShow={onShow} holders={[player]} n={1} />
+        </div>;
+      })}
+    </div>;
+  }
+  if (step.id.startsWith("_") ) return <Instruction>{step.title}.</Instruction>;
   switch (step.id) {
     case "sailor":
       return <SailorStep {...props} />;
@@ -115,8 +141,6 @@ export function BmrStepBody({ step, d, patch, sp, onShow, holders, n }) {
       return <GamblerStep {...props} />;
     case "devilsadvocate":
       return <DevilsAdvocateStep {...props} />;
-    case "lunatic":
-      return n === 1 ? <LunaticFirstNight {...props} /> : <LunaticStep {...props} />;
     case "exorcist":
       return <ExorcistStep {...props} />;
     case "zombuul":
@@ -389,10 +413,10 @@ function ChambermaidStep({ state, d, patch, sp, onShow, holder, n }) {
   const picks = [d.p1, d.p2].filter(Boolean);
   const detail = picks.map((id) => ({ id, steps: wokeTonight(state, n, id) }));
   const real = detail.filter((x) => x.steps.length).length;
-  const value = d.override ?? real;
+  const value = state.nights[n]?.infoChoices?.chambermaid?.[holder.id]?.value;
   return (
     <>
-      <Instruction>Despertá a la Mucama. Que señale a 2 jugadores vivos (no a ella). Mostrale con los dedos cuántos se despertaron esta noche por su propia habilidad.</Instruction>
+      <Instruction>Despertá a la Sirvienta. Que señale a 2 jugadores vivos (no a ella). Mostrale con los dedos cuántos se despertaron esta noche por su propia habilidad.</Instruction>
       <SlotPicker {...sp} label="Jugador A" k="p1" filter={(p) => p.alive && p.id !== holder.id} />
       <SlotPicker {...sp} label="Jugador B" k="p2" filter={(p) => p.alive && p.id !== holder.id} />
       {picks.length === 2 && (
@@ -404,13 +428,10 @@ function ChambermaidStep({ state, d, patch, sp, onShow, holder, n }) {
               </li>
             ))}
           </ul>
-          <div className="flex items-center justify-between gap-2">
-            <NumberDial value={value} onChange={(v) => patch({ override: v })} />
-            <ShowButton onShow={onShow} content={{ title: "Se despertaron", big: String(value), lines: [] }} label="Mostrar" />
-          </div>
-          <p className="text-xs text-ink-muted">
-            Real: {real}. No cuentan la info de Minions/Demonio ni el Demonio despertado por el Exorcista. Si salteaste pasos sin avanzar por ellos, ajustá el número.
-          </p>
+          <p className="self-center border border-ink bg-pink px-2 py-1 text-center text-base text-on-bright"><b>Resultado calculado:</b> <b>{real}</b></p>
+          <CalculatedChoice stepId="chambermaid" actorId={holder.id} />
+          {value != null && <ShowButton onShow={onShow} content={{ title: "Se despertaron", big: String(value), lines: [] }} label="Mostrar" />}
+          <p className="text-xs text-ink-muted">No cuentan la info de Minions/Demonio ni el Demonio despertado por el Exorcista.</p>
         </>
       )}
       <ImpairedNote players={[holder]} />
@@ -422,9 +443,9 @@ function ChambermaidStep({ state, d, patch, sp, onShow, holder, n }) {
 // Forasteros
 
 function LunaticFirstNight({ state, d, patch, sp, onShow, holder }) {
-  const keys = bmrSlots(state, { id: "lunatic", holders: [holder.id] }, d, 1);
+  const keys = bmrSlots(state, { id: "_lunatic_info", holders: [holder.id] }, d, 1);
   const bluffs = d.bluffs ?? [];
-  const goodRoles = scriptRoleIds("bmr").filter((r) => ["civil", "forastero"].includes(ROLES[r].team));
+  const goodRoles = goodRolesNotInPlay(state);
   const suggest = () => {
     const others = shuffle(state.players.filter((p) => p.id !== holder.id)).slice(0, keys.length);
     const b = shuffle(goodRolesNotInPlay(state)).slice(0, 3);
@@ -463,14 +484,15 @@ function LunaticFirstNight({ state, d, patch, sp, onShow, holder }) {
           content={{ title: "Tus Minions", big: fakeMinions.map((id) => nameOf(state, id)).join(" · ") || "—", lines: ["No están en juego:", ...bluffs.filter(Boolean).map(roleName)] }}
         />
       </div>
-      <p className="text-xs text-ink-muted">Después, en «Info del Demonio», el Demonio real se entera de quién es el Lunático.</p>
+      <p className="text-xs text-ink-muted">Después, el Demonio real se entera de quién es el Lunático.</p>
     </>
   );
 }
 
-function LunaticStep({ state, d, sp, holder }) {
+function LunaticStep({ state, d, sp, holder, step, n }) {
+  const { dispatch } = useStore();
   const believed = holder.drunkAs;
-  const keys = Array.from({ length: LUNATIC_PICKS[believed] ?? 1 }, (_, i) => `c${i + 1}`);
+  const keys = bmrSlots(state, step, d, n);
   return (
     <>
       <Instruction>
@@ -479,6 +501,10 @@ function LunaticStep({ state, d, sp, holder }) {
       {keys.map((k, i) => (
         <SlotPicker key={k} {...sp} label={`Elige ${keys.length > 1 ? i + 1 : ""}`} k={k} />
       ))}
+      {believed === "po" && !d.c1 && !d.mode && keys.length === 1 && (
+        <Button variant="secondary" onClick={() => dispatch({ type: "LUNATIC_PO_PASS" })}>🙅 No elige a nadie</Button>
+      )}
+      {believed === "po" && d.mode === "none" && <Alert tone="info">No eligió a nadie: la próxima vez cree que puede elegir a 3.</Alert>}
       {believed === "po" && <p className="text-xs text-ink-muted">Cree ser el Po: puede no elegir a nadie, o a 3 si la vez anterior no eligió a nadie.</p>}
       {believed === "shabaloth" && <p className="text-xs text-ink-muted">Cree ser el Shabaloth: elige a 2.</p>}
       <p className="text-xs text-ink-muted">Si elige a alguien muerto en tu anuncio del amanecer, no lo menciones: nadie muere por el Lunático.</p>
@@ -490,10 +516,10 @@ function LunaticStep({ state, d, sp, holder }) {
 function TinkerStep({ state, d, patch, holder }) {
   return (
     <>
-      <Instruction>El Hojalatero no se despierta. Si querés, puede morir ahora (lo anunciás al amanecer). No lo mates si eso termina la partida.</Instruction>
+      <Instruction>El Tinker no se despierta. Si querés, puede morir ahora (lo anunciás al amanecer). No lo mates si eso termina la partida.</Instruction>
       {!d.kill ? (
         <Button variant="secondary" onClick={() => patch({ kill: true })}>
-          🔧 Matar al Hojalatero esta noche
+          🔧 Matar al Tinker esta noche
         </Button>
       ) : (
         <DeathResolver targetId={holder.id} cause="hojalatero" stepId="tinker" />
@@ -511,7 +537,7 @@ function MoonchildStep({ state, holder }) {
   return (
     <>
       <Instruction>
-        El Hijo de la Luna ({holder.name}) eligió a <b>{target.name}</b>, que {mc.good ? "era bueno" : "era malvado"} cuando lo eligió. No se despierta nadie.
+        La Hija de la Luna ({holder.name}) eligió a <b>{target.name}</b>, que {mc.good ? "era bueno" : "era malvado"} cuando lo eligió. No se despierta nadie.
       </Instruction>
       {mc.good ? (
         <DeathResolver
@@ -519,7 +545,7 @@ function MoonchildStep({ state, holder }) {
           cause="hijoLuna"
           stepId="moonchild"
           after={{ clearMoonchild: true }}
-          blockedReason={impaired ? `El Hijo de la Luna está ${impairedLabel(holder, state)}: no muere nadie.` : null}
+          blockedReason={impaired ? `La Hija de la Luna está ${impairedLabel(holder, state)}: no muere nadie.` : null}
         />
       ) : (
         <>
@@ -582,7 +608,7 @@ function DemonStep({ step, state, d, sp, onShow, holder, n }) {
   const impaired = failed(state, d, holder);
   const blockReason = impaired ? `El Demonio está ${impairedLabel(holder, state)}: nadie muere por su ataque.` : null;
   const lunatic = holdersOf(state, "lunatic").find((p) => p.alive);
-  const lunData = nightData(state, n, "lunatic");
+  const lunData = nightData(state, n, `_lunatic_${lunatic?.drunkAs}`);
   const lunChoices = ["c1", "c2", "c3"].map((k) => lunData[k]).filter(Boolean);
 
   const lunaticInfo = lunatic && n > 1 && (
@@ -689,7 +715,7 @@ function DemonStep({ step, state, d, sp, onShow, holder, n }) {
               <Alert tone="warning">🔥 No eligió a nadie: la próxima noche elige a 3.</Alert>
             ) : (
               !d.target && (
-                <Button variant="secondary" onClick={() => dispatch({ type: "PO_ACT", mode: "none" })}>
+                <Button variant="secondary" onClick={() => dispatch({ type: "NIGHT_DATA", stepId: "po", patch: { mode: "none" } })}>
                   🙅 No elige a nadie
                 </Button>
               )
@@ -721,7 +747,7 @@ function Regurgitate({ state, n }) {
             size="sm"
             variant="secondary"
             onClick={() => {
-              dispatch({ type: "REVIVE", id: p.id, text: `🤮 El Shabaloth regurgita a ${p.name}: vuelve a la vida.` });
+              dispatch({ type: "REVIVE", id: p.id, cause: "shabaloth", text: `🤮 El Shabaloth regurgita a ${p.name}: vuelve a la vida.` });
               dispatch({ type: "NIGHT_DATA", stepId: "shabaloth", patch: { regurgitated: p.id } });
             }}
           >
@@ -753,9 +779,9 @@ export function BmrDuskNotes({ state }) {
   const demons = demonsOf(state);
   return (
     <>
-      {state.minstrel && <li>🪕 Todos (menos el Juglar) siguen borrachos esta noche.</li>}
+      {state.minstrel && <li>{ROLES.minstrel.icon} Todos (menos el Juglar) siguen borrachos esta noche.</li>}
       {drunk.length > 0 && <li>Borrachos: {drunk.map((p) => p.name).join(", ")}</li>}
-      {state.mastermind && <li>🧠 Día extra de la Mente Maestra: el Demonio está muerto y no ataca.</li>}
+      {state.mastermind && <li>🧠 Día extra del Mastermind: el Demonio está muerto y no ataca.</li>}
       {state.pukkaTarget && <li>🐍 Envenenado por el Pukka: {nameOf(state, state.pukkaTarget)}</li>}
       {demons.some((p) => p.fakeDead) && <li>🧟 El Zombuul cuenta como muerto pero sigue vivo.</li>}
     </>

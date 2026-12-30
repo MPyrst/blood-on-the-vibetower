@@ -1,10 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Alert, Badge, Button, Dialog, Input, Switch, Textarea } from "@streamuilib/react";
 import { useStore } from "../state/store.jsx";
-import { ROLES, TEAMS, rolesOfTeam, scriptRoleIds } from "../data/roles.js";
-import { byId, causeLabel, holdersOf, isEvil, isGood, isRedHerring, scriptOf, teamOf } from "../state/logic.js";
-import { drunkSourceLabel } from "../state/bmr.js";
-import { RoleSelect, TeamBadge, teamStyle } from "./ui.jsx";
+import { ROLES, TEAM_COLORS } from "../data/roles.js";
+import { scriptRoles, scriptRolesOfTeam } from "../data/scripts.js";
+import { alignmentOf, byId, inPlay, isDrunk, isEvil, isGood } from "../state/logic.js";
+import { RoleSelect, TeamBadge } from "./ui.jsx";
 
 /** Pantalla completa con letra grande para mostrarle info a un jugador de noche. */
 export function ShowCard({ content, onClose }) {
@@ -38,37 +38,53 @@ export function ShowCard({ content, onClose }) {
 /** Alertas del motor de reglas (Virgen, Santo, Torre, Mujer Escarlata…). */
 export function AlertsDialog() {
   const { state, dispatch } = useStore();
-  const a = state.alerts[0];
-  if (!a) return null;
-  const close = () => dispatch({ type: "DISMISS_ALERT", id: a.id });
+  if (!state.alerts.length) return null;
   return (
     <Dialog
       open
-      onOpenChange={(o) => !o && close()}
-      title={a.title}
-      footer={
-        a.actions?.length ? (
-          a.actions.map((act, i) => (
-            <Button
-              key={i}
-              variant={act.variant ?? "primary"}
-              onClick={() => {
-                if (act.action) dispatch(act.action);
-                close();
-              }}
-            >
-              {act.label}
-            </Button>
-          ))
-        ) : (
-          <Button onClick={close}>Entendido</Button>
-        )
-      }
+      title="Recordatorio"
+      dismissible={!state.alerts[0]?.cancelAction}
+      onOpenChange={(open) => {
+        if (open) return;
+        const current = state.alerts[0];
+        if (current.cancelAction) dispatch(current.cancelAction);
+        dispatch({ type: "DISMISS_ALERT", id: current.id });
+      }}
     >
-      <Alert tone={a.tone} icon={null}>
-        {a.text}
-      </Alert>
-      {state.alerts.length > 1 && <p className="mt-2 text-xs text-ink-muted">+{state.alerts.length - 1} alerta(s) más</p>}
+      <div className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto">
+        {state.alerts.map((item) => (
+          <Alert
+            key={item.id}
+            tone={item.tone}
+            icon={null}
+            title={item.title}
+            style={{ backgroundColor: "var(--blue-soft)" }}
+            action={item.actions?.length ? item.actions.map((act, i) => (
+              <Button
+                key={i}
+                variant={act.variant ?? "primary"}
+                onClick={() => {
+                  if (act.action) dispatch(act.action);
+                  dispatch({ type: "DISMISS_ALERT", id: item.id });
+                }}
+              >
+                {act.label}
+              </Button>
+            )) : (
+              <Button
+                className="relative mx-auto mt-2"
+                aria-label="OK"
+                onClick={() => dispatch({ type: "DISMISS_ALERT", id: item.id })}
+              >
+                <span aria-hidden="true" className="invisible">Entendido</span>
+                <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">OK</span>
+              </Button>
+            )}
+          >
+            <span className="whitespace-pre-line">{item.text}</span>
+          </Alert>
+        ))}
+      </div>
     </Dialog>
   );
 }
@@ -76,30 +92,27 @@ export function AlertsDialog() {
 /** Ficha de un jugador: rol, estados y notas. */
 export function PlayerDialog({ playerId, onClose }) {
   const { state, dispatch } = useStore();
+  const alignmentPointer = useRef(null);
   const p = byId(state, playerId);
   if (!p) return null;
   const seat = state.players.indexOf(p) + 1;
   const role = p.role ? ROLES[p.role] : null;
-  const script = scriptOf(state);
-  const bmr = script === "bmr";
-  const civils = rolesOfTeam("civil", script);
-  const demons = rolesOfTeam("demonio", script);
-  const defaultGood = p.role ? TEAMS[teamOf(p)].good : true;
+  const civils = scriptRolesOfTeam(state.scriptId, "civil");
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={`${seat}. ${p.name}`} description={role ? role.ability : "Sin rol asignado"}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`${seat}. ${p.name}`} description={role ? <span className={p.role === "mayordomo" ? "whitespace-pre-line" : undefined}>{role.ability}</span> : "Sin rol asignado"} className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           {role && <TeamBadge team={role.team} />}
-          {role && <Badge style={teamStyle(isEvil(p) ? "minion" : "civil")}>{isEvil(p) ? "Equipo del Mal" : "Equipo del Bien"}</Badge>}
-          {p.formerRole && <Badge tone="paper">antes: {ROLES[p.formerRole].name}</Badge>}
-          {!p.alive && <Badge tone="paper">{p.fakeDead ? "🧟 cuenta como muerto (Zombuul)" : `💀 ${causeLabel(p.death?.cause ?? "manual")}`}</Badge>}
-          {(p.drunk ?? []).map((d) => (
-            <Badge key={d.source} tone="violet">
-              🍺 {drunkSourceLabel(d.source)}
-              {d.until ? ` (hasta noche ${d.until})` : ""}
+          {role && (
+            <Badge style={{ backgroundColor: isEvil(p) ? TEAM_COLORS.mal : TEAM_COLORS.bien }}>
+              {isEvil(p) ? "Equipo del Mal" : "Equipo del Bien"}
             </Badge>
-          ))}
+          )}
+          {p.formerRole && <Badge tone="paper">antes: {ROLES[p.formerRole].name}</Badge>}
+          {!p.alive && <Badge tone="paper">💀 MUERTO</Badge>}
+          {state.scriptId === "bad-moon-rising" && p.fakeDead && <Badge tone="paper">🧟 Zombuul: primera muerte</Badge>}
+          {state.scriptId === "bad-moon-rising" && isDrunk(p, state) && <Badge tone="violet">🍺 BORRACHO</Badge>}
         </div>
 
         <label className="flex flex-col gap-1 text-sm font-semibold">
@@ -110,67 +123,90 @@ export function PlayerDialog({ playerId, onClose }) {
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm font-semibold">
             Rol
-            <RoleSelect label="Rol" roles={scriptRoleIds(script)} value={p.role} onChange={(v) => dispatch({ type: "CHANGE_ROLE", id: p.id, roleId: v })} />
+            <RoleSelect label="Rol" roles={scriptRoles(state.scriptId)} value={p.role} onChange={(v) => dispatch({ type: "CHANGE_ROLE", id: p.id, roleId: v })} pinkInGame={false} className="bg-transparent" selectClassName="bg-transparent" />
           </label>
-          {["borracho", "lunatic"].includes(p.role) && (
+          {p.role === "borracho" && (
             <label className="flex flex-col gap-1 text-sm font-semibold">
               Cree que es
-              <RoleSelect
-                label="Cree que es"
-                roles={p.role === "lunatic" ? demons : civils}
-                value={p.drunkAs}
-                onChange={(v) => dispatch({ type: "SET_DRUNK_AS", id: p.id, roleId: v })}
-              />
+              <RoleSelect label="Cree que es" roles={civils} value={p.drunkAs} onChange={(v) => dispatch({ type: "SET_DRUNK_AS", id: p.id, roleId: v })} pinkInGame={false} className="bg-transparent" selectClassName="bg-transparent" />
+            </label>
+          )}
+          {p.role === "lunatic" && (
+            <label className="flex flex-col gap-1 text-sm font-semibold">
+              Cree que es
+              <RoleSelect label="Demonio que cree ser" roles={scriptRolesOfTeam(state.scriptId, "demonio")} value={p.drunkAs} onChange={(v) => dispatch({ type: "SET_DRUNK_AS", id: p.id, roleId: v })} pinkInGame={false} className="bg-transparent" selectClassName="bg-transparent" />
             </label>
           )}
         </div>
 
         <div className="flex flex-col gap-3">
-          <Toggle id="sw-alive" label="🟢 Vivo" checked={p.alive} onChange={() => dispatch({ type: "TOGGLE_ALIVE", id: p.id })} />
-          <Toggle id="sw-poison" label="🧪 Envenenado" checked={p.poisoned} onChange={() => dispatch({ type: "TOGGLE_POISON", id: p.id })} />
-          {bmr && (
-            <>
-              <Toggle
-                id="sw-drunk"
-                label="🍺 Borracho (manual, hasta que lo saques)"
-                checked={(p.drunk ?? []).some((d) => d.source === "manual")}
-                onChange={() => dispatch({ type: "TOGGLE_DRUNK", id: p.id })}
-              />
-              {(p.drunk ?? []).some((d) => d.source !== "manual") && (
-                <button
-                  type="button"
-                  className="cursor-pointer self-start text-xs underline"
-                  onClick={() => (p.drunk ?? []).forEach((d) => dispatch({ type: "DRUNK_REMOVE", id: p.id, source: d.source }))}
-                >
-                  Quitar todas las borracheras
-                </button>
-              )}
-              <Toggle
-                id="sw-evil"
-                label={`😈 Malvado${p.alignment && (p.alignment === "good") !== defaultGood ? " (cambió de alineamiento)" : ""}`}
-                checked={isEvil(p)}
-                onChange={(v) => dispatch({ type: "SET_ALIGNMENT", id: p.id, alignment: v === defaultGood ? (v ? "evil" : "good") : null })}
-              />
-              <Toggle id="sw-spent" label="⛔ Ya usó su habilidad" checked={!!p.spent} onChange={(v) => dispatch({ type: "SPEND", id: p.id, value: v })} />
-              {holdersOf(state, "grandmother").length > 0 && (
-                <Toggle
-                  id="sw-gc"
-                  label="👶 Nieto de la Abuela"
-                  checked={state.grandchild === p.id}
-                  onChange={(v) => dispatch({ type: "SET", key: "grandchild", value: v ? p.id : null })}
-                />
-              )}
-            </>
-          )}
-          {!bmr && isGood(p) && (
+          <div className="flex items-center justify-between gap-3">
+            <span id="player-alignment" className="text-lg font-semibold">🎭 Alineación</span>
+            <div className="relative h-10 w-44 overflow-hidden rounded-full border-2 border-ink focus-within:ring-2 focus-within:ring-ink">
+              <div aria-hidden className="pointer-events-none absolute inset-0 flex text-sm font-semibold">
+                {[["bien", "BIEN"], ["mal", "MAL"]].map(([value, label]) => {
+                  const selected = alignmentOf(p) === value;
+                  return <span key={value} className="flex flex-1 items-center justify-center transition-colors"
+                    style={{ backgroundColor: selected ? TEAM_COLORS[value] : `color-mix(in oklab, ${TEAM_COLORS[value]} 30%, var(--paper-raised))`, color: selected ? "#171717" : "var(--ink)" }}>
+                    {label}
+                  </span>;
+                })}
+              </div>
+              <input type="range" min="0" max="1" step="1" className="alignment-slider absolute inset-0 h-full w-full cursor-pointer"
+                aria-labelledby="player-alignment" aria-valuetext={alignmentOf(p) === "mal" ? "MAL" : "BIEN"}
+                value={alignmentOf(p) === "mal" ? 1 : 0}
+                onPointerDown={(e) => { alignmentPointer.current = { x: e.clientX, alignment: alignmentOf(p), moved: false }; }}
+                onPointerMove={(e) => {
+                  if (alignmentPointer.current && Math.abs(e.clientX - alignmentPointer.current.x) > 5) alignmentPointer.current.moved = true;
+                }}
+                onClick={(e) => {
+                  const pointer = alignmentPointer.current;
+                  if (e.detail && pointer && !pointer.moved) {
+                    dispatch({ type: "SET_ALIGNMENT", id: p.id, alignment: pointer.alignment === "mal" ? "bien" : "mal" });
+                  }
+                  alignmentPointer.current = null;
+                }}
+                onChange={(e) => dispatch({ type: "SET_ALIGNMENT", id: p.id, alignment: e.target.value === "1" ? "mal" : "bien" })} />
+            </div>
+          </div>
+          <Toggle
+            id="sw-alive"
+            label="🟢 Vivo"
+            checked={p.alive}
+            onChange={() => dispatch({ type: "TOGGLE_ALIVE", id: p.id })}
+          />
+
+          <Toggle
+            id="sw-poison"
+            label="🧪 Envenenado"
+            checked={p.poisoned}
+            onChange={() => dispatch({ type: "TOGGLE_POISON", id: p.id })}
+          />
+          {state.scriptId === "bad-moon-rising" && <>
+            <Toggle id="sw-drunk" label="🍺 Borracho por efecto" checked={(p.drunk ?? []).some((effect) => effect.source === "manual")}
+              onChange={() => dispatch({ type: "TOGGLE_DRUNK", id: p.id })} />
+            {["fool", "courtier", "professor", "assassin", "zombuul"].includes(p.role) &&
+              <Toggle id="sw-spent" label="⛔ Habilidad usada" checked={!!p.spent}
+                onChange={() => dispatch({ type: "SPEND", id: p.id, value: !p.spent })} />}
+          </>}
+
+          {isGood(p) && inPlay(state, "adivina") && (
             <Toggle
               id="sw-rh"
               label="🔮 Falso positivo de la Adivina"
-              checked={isRedHerring(state, p)}
+              checked={state.redHerringPlayer === p.id || state.redHerring === p.role}
               onChange={(v) => {
-                // Hay un solo falso positivo: marcar a este jugador reemplaza al anterior.
-                dispatch({ type: "SET", key: "redHerring", value: null });
-                dispatch({ type: "SET", key: "redHerringPlayer", value: v ? p.id : null });
+                if (v) {
+                  dispatch({ type: "SET", key: "redHerring", value: null });
+                  dispatch({ type: "SET", key: "redHerringPlayer", value: p.id });
+                } else {
+                  if (state.redHerringPlayer === p.id) {
+                    dispatch({ type: "SET", key: "redHerringPlayer", value: null });
+                  }
+                  if (state.redHerring === p.role) {
+                    dispatch({ type: "SET", key: "redHerring", value: null });
+                  }
+                }
               }}
             />
           )}
@@ -195,3 +231,4 @@ function Toggle({ id, label, checked, onChange }) {
     </div>
   );
 }
+

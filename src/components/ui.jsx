@@ -1,41 +1,24 @@
 import { Badge, Select, cn } from "@streamuilib/react";
-import { ROLES, SCRIPTS, SCRIPT_IDS, TEAMS, TEAM_ORDER, ROLE_IDS } from "../data/roles.js";
+import { ROLES, TEAMS, TEAM_ORDER, ROLE_IDS } from "../data/roles.js";
+import { useStore } from "../state/store.jsx";
 
-/** Fondo y texto con el color de un tipo de rol (civil, forastero, minion, demonio). */
-export const teamStyle = (team) => (team ? { backgroundColor: TEAMS[team].color, color: TEAMS[team].text } : undefined);
+export function RoleAbility({ roleId }) {
+  return <div className="whitespace-pre-line text-sm">{ROLES[roleId]?.ability}</div>;
+}
 
 export function TeamBadge({ team, className }) {
   if (!team) return null;
 
   return (
-    <Badge className={className} style={teamStyle(team)}>
+    <Badge
+      className={className}
+      style={{
+        backgroundColor: TEAMS[team].color,
+        color: "#171717",
+      }}
+    >
       {TEAMS[team].label}
     </Badge>
-  );
-}
-
-/** Botones para elegir el guion (Trouble Brewing o Bad Moon Rising). */
-export function ScriptOptions({ value, onChange, className }) {
-  return (
-    <div className={cn("grid grid-cols-2 gap-2", className)}>
-      {SCRIPT_IDS.map((id) => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={value === id}
-          onClick={() => onChange(id)}
-          className={cn(
-            "flex cursor-pointer flex-col items-start border border-ink px-2 py-2 text-left shadow-brutal-sm",
-            value === id ? "bg-lime text-on-bright" : "bg-paper-raised",
-          )}
-        >
-          <span className="font-black">
-            <span aria-hidden>{SCRIPTS[id].icon}</span> {SCRIPTS[id].name}
-          </span>
-          <span className="text-xs">{SCRIPTS[id].subtitle}</span>
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -51,29 +34,43 @@ export function RoleChip({ roleId, className, showTeam = false }) {
   );
 }
 
-export function PlayerSelect({ state, value, onChange, label, filter = () => true, placeholder = "— elegir jugador —", className, showRole = false }) {
+export function PlayerSelect({ state, value, onChange, label, filter = () => true, placeholder = "— elegir jugador —", className, showRole = false, showRoleIcon = false, selectClassName, deadIconFirst = false, roleFirst = false, pinkInGame = true }) {
+  const usePink = pinkInGame && (state.phase === "game" || state.phase === "end");
   return (
     <Select
       aria-label={label}
       value={value ?? ""}
-      onChange={(e) => onChange(e.target.value || null)}
-      frameClassName={className}
-      className="h-10"
+      onChange={(e) => {
+        const select = e.currentTarget;
+        onChange(e.target.value || null);
+        if (state.phase === "game") select.blur();
+      }}
+      frameClassName={cn(className, usePink && "bg-pink text-black")}
+      className={cn("h-10", selectClassName, usePink && "bg-pink text-black")}
     >
       <option value="">{placeholder}</option>
       {state.players.filter(filter).map((p) => (
         <option key={p.id} value={p.id}>
-          {p.name}{showRole && p.role ? ` - (${ROLES[p.role]?.name ?? p.role})` : ""}
-          {p.alive ? "" : " 💀"}
+          {!p.alive && deadIconFirst ? "💀 " : ""}
+          {roleFirst && showRole && p.role
+            ? `${showRoleIcon && (p.alive || !deadIconFirst) && ROLES[p.role]?.icon ? `${ROLES[p.role].icon} ` : ""}${ROLES[p.role]?.name ?? p.role} (${p.name})`
+            : `${p.name}${showRole && p.role ? ` (${showRoleIcon && ROLES[p.role]?.icon ? `${ROLES[p.role].icon} ` : ""}${ROLES[p.role]?.name ?? p.role})` : ""}`}
+          {!p.alive && !deadIconFirst ? " 💀" : ""}
         </option>
       ))}
     </Select>
   );
 }
 
-export function RoleSelect({ value, onChange, label, roles = ROLE_IDS, placeholder = "— elegir rol —", className }) {
+export function RoleSelect({ value, onChange, label, roles = ROLE_IDS, placeholder = "— elegir rol —", className, selectClassName, nameFor, pinkInGame = true }) {
+  const { state } = useStore();
+  const usePink = pinkInGame && (state.phase === "game" || state.phase === "end");
   return (
-    <Select aria-label={label} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)} frameClassName={className} className="h-10">
+    <Select aria-label={label} value={value ?? ""} onChange={(e) => {
+      const select = e.currentTarget;
+      onChange(e.target.value || null);
+      if (state.phase === "game") select.blur();
+    }} frameClassName={cn(className, usePink && "bg-pink text-black")} className={cn("h-10", selectClassName, usePink && "bg-pink text-black")}>
       <option value="">{placeholder}</option>
       {TEAM_ORDER.map((t) => {
         const list = roles.filter((r) => ROLES[r].team === t);
@@ -82,7 +79,7 @@ export function RoleSelect({ value, onChange, label, roles = ROLE_IDS, placehold
           <optgroup key={t} label={TEAMS[t].plural}>
             {list.map((r) => (
               <option key={r} value={r}>
-                {ROLES[r].icon} {ROLES[r].name}
+                {ROLES[r].icon} {nameFor ? nameFor(r) : ROLES[r].name}
               </option>
             ))}
           </optgroup>
@@ -116,12 +113,12 @@ export function RoleGrid({ roles = ROLE_IDS, isActive, isDisabled, onPick, label
                     onClick={() => onPick(r)}
                     title={ROLES[r].ability}
                     className={cn(
-                      "flex min-h-12 cursor-pointer flex-col items-start justify-center border border-ink px-2 py-1.5 text-left text-sm font-semibold shadow-brutal-sm transition-[translate,box-shadow] duration-100",
-                      "hover:-translate-x-px hover:-translate-y-px hover:shadow-brutal active:translate-x-0.5 active:translate-y-0.5 active:shadow-none",
-                      "disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:hover:translate-0",
-                      !active && !colorByTeam && "bg-paper-raised",
-                    )}
-                    style={active || colorByTeam ? teamStyle(t) : undefined}
+                                  "flex min-h-12 cursor-pointer flex-col items-start justify-center border border-ink px-2 py-1.5 text-left text-sm font-semibold shadow-brutal-sm transition-[translate,box-shadow] duration-100",
+                                  "hover:-translate-x-px hover:-translate-y-px hover:shadow-brutal active:translate-x-0.5 active:translate-y-0.5 active:shadow-none",
+                                  "disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:hover:translate-0",
+                                  colorByTeam ? "text-black" : active ? "text-[#171717]" : "bg-paper-raised",
+                                )}
+                                style={active || colorByTeam ? { backgroundColor: TEAMS[t].color } : undefined}
                   >
                     <span>
                       <span aria-hidden>{ROLES[r].icon}</span> {labelFor ? labelFor(r) : ROLES[r].name}
@@ -142,12 +139,13 @@ export function RoleGrid({ roles = ROLE_IDS, isActive, isDisabled, onPick, label
 export function CountPill({ label, value, expected, tone }) {
   const ok = value === expected;
   return (
-    <div className={cn("flex flex-col items-center border border-ink px-3 py-1.5 shadow-brutal-sm", ok ? "bg-lime-soft" : "bg-orange-soft")}>
+    <div className={cn("flex flex-col items-center border border-ink px-3 py-1.5 shadow-brutal-sm", ok ? "bg-emerald-600 text-white" : "bg-orange-200 text-orange-950")}>
       <span className="text-xs font-bold uppercase">{label}</span>
       <span className="text-xl font-black">
         {value}
-        <span className="text-sm font-semibold text-ink-muted">/{expected}</span>
+        <span className="text-sm font-semibold">/{expected}</span>
       </span>
     </div>
   );
 }
+

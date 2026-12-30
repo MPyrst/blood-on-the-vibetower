@@ -1,9 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@streamuilib/react";
-import { ROLES } from "../data/roles.js";
-import { isEvil, isGood } from "../state/logic.js";
-import { statusMarks } from "../state/bmr.js";
-import { teamStyle } from "./ui.jsx";
+import { ROLES, TEAMS, TEAM_COLORS } from "../data/roles.js";
+import { alignmentOf, isEvil, isGood } from "../state/logic.js";
 
 /**
  * Ronda de jugadores en círculo con drag & drop (mouse y táctil).
@@ -20,12 +18,14 @@ export default function SeatCircle({
   highlight = [],
   selected = {},
   marks = {},
+  arrows = [],
   picking = false,
   draggable = true,
   children,
 }) {
   const players = state.players;
   const box = useRef(null);
+  const arrowMarker = `seat-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [size, setSize] = useState(500);
   const [height, setHeight] = useState(400);
   const [drag, setDrag] = useState(null); // {id, x, y, over}
@@ -42,39 +42,146 @@ export default function SeatCircle({
     return () => ro.disconnect();
   }, []);
 
+
   const n = Math.max(players.length, 1);
 
   // Cada asiento es un rectángulo de 1.5 × 0.75 "fichas".
   const token = Math.max(56, Math.min(124, ((2 * Math.PI * size * 0.45) / n) * 0.74, size * 0.24));
-  const tokenW = token * 1.5;
-  // Herradura abierta hacia el Moderador. Los radios se limitan para que ningún asiento se salga del recuadro
-  // (con un radio fijo del 45% del ancho, en pantallas de menos de ~1900 px se cortaban los asientos de la izquierda).
+  // Los radios se limitan para que ningún asiento se salga del recuadro
+  // (con un radio fijo del 45% del ancho, en pantallas de menos de ~1900 px se cortaban los de la izquierda).
   const centerX = size / 2;
   const centerY = height / 2 - 40;
-  const radiusX = Math.max(0, Math.min(size * 0.45, centerX - tokenW / 2));
+  const radiusX = Math.max(0, Math.min(size * 0.45, centerX - (token * 1.5) / 2));
   const radiusY = Math.max(0, Math.min(height * 0.35, centerY - token / 2));
 
   const centerOf = (i) => {
-    const gap = Math.PI / 3.5;
-    const startAngle = Math.PI / 2 + gap / 2;
-    const totalAngle = 2 * Math.PI - gap;
+  const gap = Math.PI / 3.5;
+  const startAngle = Math.PI / 2 + gap / 2;
+  const totalAngle = 2 * Math.PI - gap;
 
-    // Distribuir desde un extremo del hueco hasta el otro.
-    const a = n === 1 ? (3 * Math.PI) / 2 : startAngle + (i * totalAngle) / (n - 1);
+  // Distribuir desde un extremo del hueco hasta el otro.
+  const a = n === 1
+    ? 3 * Math.PI / 2
+    : startAngle + (i * totalAngle) / (n - 1);
 
-    return {
-      x: centerX + radiusX * Math.cos(a),
-      y: centerY + radiusY * Math.sin(a),
-    };
+  return {
+    x: centerX + radiusX * Math.cos(a),
+    y: centerY + radiusY * Math.sin(a),
+  };
+};
+
+  // Intersección del segmento hacia el control de la curva con el borde de la tarjeta.
+  const edgeToward = (center, point, padding = 3) => {
+    const dx = point.x - center.x;
+    const dy = point.y - center.y;
+    const scale = Math.min(
+      dx ? (token * 0.75 + padding) / Math.abs(dx) : Infinity,
+      dy ? (token * 0.375 + padding) / Math.abs(dy) : Infinity,
+    );
+    return Number.isFinite(scale) ? { x: center.x + dx * scale, y: center.y + dy * scale } : center;
   };
 
-  const leftIndex = players.reduce((bestIndex, _, i) => (centerOf(i).x < centerOf(bestIndex).x ? i : bestIndex), 0);
+  const besideModerator = (index) => players.length > 1 && (index === 0 || index === players.length - 1);
 
-  const rightIndex = players.reduce((bestIndex, _, i) => (centerOf(i).x > centerOf(bestIndex).x ? i : bestIndex), 0);
+  const arrowPaths = arrows.flatMap(({ from, to, fromCenter, color, strokeWidth, noHead }, i) => {
+    const toIndex = players.findIndex((p) => p.id === to);
+    if (fromCenter) {
+      if (toIndex < 0) return [];
+      const target = centerOf(toIndex);
+      const directionLength = Math.hypot(target.x - centerX, target.y - centerY) || 1;
+      const start = {
+        x: centerX + ((target.x - centerX) / directionLength) * 96,
+        y: centerY + ((target.y - centerY) / directionLength) * 96,
+      };
+      const ux = (target.x - centerX) / directionLength;
+      const uy = (target.y - centerY) / directionLength;
+      const end = edgeToward(target, { x: centerX, y: centerY }, besideModerator(toIndex) ? 28 : 18);
+      const base = { x: end.x - ux * 30, y: end.y - uy * 30 };
+      const head = `${end.x},${end.y} ${base.x - uy * 18},${base.y + ux * 18} ${base.x + uy * 18},${base.y - ux * 18}`;
+      return [{ key: `center-${to}`, d: `M ${start.x} ${start.y} L ${base.x + ux} ${base.y + uy}`, head, color, strokeWidth }];
+    }
+    const fromIndex = players.findIndex((p) => p.id === from);
+    if (fromIndex < 0 || toIndex < 0) return [];
+    const a = centerOf(fromIndex);
+    const b = centerOf(toIndex);
+    const center = { x: centerX, y: centerY };
+    if (fromIndex === toIndex) {
+      const radialLength = Math.hypot(center.x - a.x, center.y - a.y) || 1;
+      const inward = { x: (center.x - a.x) / radialLength, y: (center.y - a.y) / radialLength };
+      const tangent = { x: -inward.y, y: inward.x };
+      const gap = besideModerator(fromIndex) ? 28 : 16;
+      const start = edgeToward(a, { x: a.x + inward.x, y: a.y + inward.y });
+      const end = edgeToward(a, { x: a.x + inward.x, y: a.y + inward.y }, gap);
+      const loop = token * 0.65 + 26;
+      const bend = token * 0.55;
+      const c1 = { x: start.x + inward.x * loop - tangent.x * bend, y: start.y + inward.y * loop - tangent.y * bend };
+      const c2 = { x: end.x + inward.x * loop + tangent.x * bend, y: end.y + inward.y * loop + tangent.y * bend };
+      return [{ key: `${from}-${to}-self`, d: `M ${start.x} ${start.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`, noHead }];
+    }
+    const start = edgeToward(a, center);
+    const end = edgeToward(b, center, besideModerator(toIndex) ? 28 : 16);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const distance = Math.hypot(dx, dy);
+    if (!distance) return [];
+    const normal = { x: -dy / distance, y: dx / distance };
+    const obstacles = players.flatMap((_, index) =>
+      index === fromIndex || index === toIndex ? [] : [centerOf(index)]
+    );
+    let best = null;
+    // Probar curvas que entran hacia el centro y penalizar las que cruzan otras tarjetas.
+    for (const reach of [0.4, 0.7, 1, 1.3]) {
+      for (const bend of [0.12, -0.12, 0.25, -0.25, 0]) {
+        const offset = distance * bend;
+        const c1 = { x: start.x + (center.x - start.x) * reach + normal.x * offset, y: start.y + (center.y - start.y) * reach + normal.y * offset };
+        // La tangente final apunta al centro de la tarjeta destino.
+        const c2 = { x: end.x + (center.x - end.x) * reach, y: end.y + (center.y - end.y) * reach };
+        let hits = 0;
+        let length = 0;
+        let previous = start;
+        for (let sample = 1; sample <= 48; sample++) {
+          const t = sample / 48;
+          const u = 1 - t;
+          const point = {
+            x: u ** 3 * start.x + 3 * u ** 2 * t * c1.x + 3 * u * t ** 2 * c2.x + t ** 3 * end.x,
+            y: u ** 3 * start.y + 3 * u ** 2 * t * c1.y + 3 * u * t ** 2 * c2.y + t ** 3 * end.y,
+          };
+          length += Math.hypot(point.x - previous.x, point.y - previous.y);
+          hits += obstacles.filter((p) => Math.abs(point.x - p.x) < token * 0.75 + 16 && Math.abs(point.y - p.y) < token * 0.375 + 16).length;
+          previous = point;
+        }
+        const preferredBend = i % 2 ? -0.12 : 0.12;
+        const score = hits * 10000 + length + Math.abs(bend - preferredBend) * 12;
+        if (!best || score < best.score) best = { score, c1, c2 };
+      }
+    }
+    return [{ key: `${from}-${to}`, d: `M ${start.x} ${start.y} C ${best.c1.x} ${best.c1.y} ${best.c2.x} ${best.c2.y} ${end.x} ${end.y}`, noHead }];
+  });
 
-  const topIndices = new Set([...players.keys()].sort((a, b) => centerOf(a).y - centerOf(b).y).slice(0, n % 2 === 0 ? 2 : 1));
+const leftIndex = players.reduce(
+  (bestIndex, _, i) =>
+    centerOf(i).x < centerOf(bestIndex).x ? i : bestIndex,
+  0
+);
 
-  const extremeIndices = new Set([...topIndices].flatMap((i) => [i - 1, i + 1]).filter((i) => i >= 0 && i < n && !topIndices.has(i)));
+const rightIndex = players.reduce(
+  (bestIndex, _, i) =>
+    centerOf(i).x > centerOf(bestIndex).x ? i : bestIndex,
+  0
+);
+
+const topIndices = new Set(
+  [...players.keys()]
+    .sort((a, b) => centerOf(a).y - centerOf(b).y)
+    .slice(0, n % 2 === 0 ? 2 : 1)
+);
+
+const extremeIndices = new Set(
+  [...topIndices]
+    .flatMap(i => [i - 1, i + 1])
+    .filter(i => i >= 0 && i < n && !topIndices.has(i))
+);
+
 
   const local = (e) => {
     const r = box.current.getBoundingClientRect();
@@ -140,22 +247,22 @@ export default function SeatCircle({
       <div
         className="pointer-events-none absolute rounded-full border border-dashed border-ink/25"
         style={{
-          left: centerX - radiusX,
-          top: centerY - radiusY,
-          width: radiusX * 2,
-          height: radiusY * 2,
-        }}
+                left: centerX - radiusX,
+                top: centerY - radiusY,
+                width: radiusX * 2,
+                height: radiusY * 2,
+              }}
       />
 
       {/* moderador */}
       <div
         className="absolute flex items-center justify-center border border-ink bg-green-400 px-7 py-3 text-lg font-bold text-black shadow-brutal-sm"
         style={{
-          left: centerX,
-          top: centerY + radiusY + 28,
-          transform: "translateX(-50%)",
-          borderRadius: 8,
-        }}
+                left: centerX,
+                top: centerY + radiusY + 28,
+                transform: "translateX(-50%)",
+                borderRadius: 8,
+              }}
       >
         MODERADOR
       </div>
@@ -164,14 +271,42 @@ export default function SeatCircle({
       <div
         className="absolute flex flex-col items-center justify-center text-center"
         style={{
-          left: centerX - radiusX + token * 0.62,
-          top: centerY - radiusY + token * 0.62,
-          width: Math.max(0, radiusX * 2 - token * 1.24),
-          height: Math.max(0, radiusY * 2 - token * 1.24),
-        }}
+                left: centerX - radiusX + token * 0.62,
+                top: centerY - radiusY + token * 0.62,
+                width: Math.max(0, radiusX * 2 - token * 1.24),
+                height: Math.max(0, radiusY * 2 - token * 1.24),
+              }}
       >
         {children}
       </div>
+
+      {arrowPaths.length > 0 && (
+        <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible" viewBox={`0 0 ${size} ${height}`}>
+          <defs>
+            <marker id={arrowMarker} markerWidth="14" markerHeight="14" refX="14" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M 0 0 L 14 7 L 0 14 Z" fill="var(--color-green-300, #86efac)" />
+            </marker>
+            <mask id={`${arrowMarker}-cards`} maskUnits="userSpaceOnUse" x="0" y="0" width={size} height={height}>
+              <rect width={size} height={height} fill="white" />
+              {players.map((p, index) => {
+                const c = centerOf(index);
+                  const isSource = arrows.some(({ from }) => from === p.id);
+                  const isNearbyTarget = besideModerator(index) && arrows.some(({ to }) => to === p.id);
+                  const margin = isSource ? 1 : isNearbyTarget ? 20 : 12;
+                return <rect key={p.id} x={c.x - token * 0.75 - margin} y={c.y - token * 0.375 - margin} width={token * 1.5 + margin * 2} height={token * 0.75 + margin * 2} rx={10 + margin} fill="black" />;
+              })}
+            </mask>
+          </defs>
+          {arrowPaths.map((path) => path.head ? (
+            <g key={path.key} mask={`url(#${arrowMarker}-cards)`}>
+              <path d={path.d} fill="none" stroke={path.color} strokeWidth={path.strokeWidth} strokeLinecap="butt" />
+              <polygon points={path.head} fill={path.color} />
+            </g>
+          ) : (
+            <path key={path.key} d={path.d} fill="none" stroke={path.color ?? "var(--color-green-300, #86efac)"} strokeWidth={path.strokeWidth ?? 1.8} strokeLinecap="round" markerEnd={path.noHead ? undefined : `url(#${arrowMarker})`} mask={`url(#${arrowMarker}-cards)`} />
+          ))}
+        </svg>
+      )}
 
       {players.map((p, i) => {
         const dragging = drag?.id === p.id;
@@ -179,13 +314,18 @@ export default function SeatCircle({
         const role = p.role ? ROLES[p.role] : null;
         const good = isGood(p);
         const evil = isEvil(p);
+        const roleTeam = role ? TEAMS[role.team] : null;
+        const roleAlignment = roleTeam ? (roleTeam.good ? "bien" : "mal") : null;
+        const changedAlignment = colorByTeam && showRoles && roleTeam && alignmentOf(p) !== roleAlignment;
+        const innerColor = roleTeam?.color;
+        // Sin color de equipo de fondo (muertos), el texto usa los colores del tema para que se lea en claro y en oscuro.
+        const coloredText = role && colorByTeam && (p.alive || changedAlignment) ? (role.team === "forastero" ? "text-black" : "text-white") : null;
         const isOver = drag?.over === p.id;
         const isExtreme = extremeIndices.has(i);
         const isTop = topIndices.has(i);
         const isSide = i === leftIndex || i === rightIndex;
         const sel = selected[p.id];
         const hl = highlight.includes(p.id);
-        const teamColors = colorByTeam && showRoles && role && p.alive ? teamStyle(role.team) : undefined;
         return (
           <div
             key={p.id}
@@ -198,29 +338,34 @@ export default function SeatCircle({
             onPointerCancel={onPointerCancel}
             onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSeatClick?.(p.id))}
             className={cn(
-              "seat-token absolute flex flex-col items-center justify-center gap-0.5 border border-ink px-1 text-center shadow-brutal-sm outline-none",
+              "seat-token isolate absolute flex flex-col items-center justify-center gap-0.5 border border-ink px-1 text-center shadow-brutal-sm outline-none",
               "transition-[box-shadow,transform,background-color] duration-150 focus-visible:ring-4 focus-visible:ring-blue",
               picking ? "cursor-crosshair" : draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
               showRoles && good === true && "bg-blue-soft",
               showRoles && evil && "bg-pink-soft",
               (!showRoles || !role) && "bg-paper-raised",
-              !p.alive && "bg-paper-sunken! opacity-70",
+              !p.alive && !changedAlignment && "bg-paper-sunken!",
+              !p.alive && "opacity-70",
               dragging && "z-50 scale-110 shadow-brutal-lg",
               isOver && "ring-4 ring-lime",
-              hl && "ring-8 ring-lime",
-              sel && "ring-2 ring-lime",
+              hl && "ring-13 ring-lime", 
+              sel && "ring-7 ring-green-300 ring-offset-1 ring-offset-black",
             )}
             style={{
-              left: c.x - tokenW / 2,
+              left: c.x - (token * 1.5) / 2,
               top: c.y - token / 2,
-              width: tokenW,
+              width: token * 1.5,
               height: token * 0.75,
               borderRadius: 10,
               zIndex: i === 0 ? 2 : i === 1 ? 1 : undefined,
               transition: dragging ? "none" : undefined,
-              ...teamColors,
+              backgroundColor:
+                changedAlignment ? TEAM_COLORS[alignmentOf(p)] : colorByTeam && showRoles && role && p.alive
+                  ? TEAMS[role.team].color
+                  : undefined,
             }}
           >
+            {changedAlignment && <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 m-auto rounded-md" style={{ width: "80%", height: "72%", backgroundColor: innerColor }} />}
             {state.phase !== "game" && (
               <span className="absolute -top-2.5 -left-2.5 grid size-6 place-items-center rounded-full border border-ink bg-paper-raised text-[11px] font-bold">
                 {i + 1}
@@ -236,11 +381,21 @@ export default function SeatCircle({
                 💀
               </span>
             )}
-            <span className={cn("w-full truncate font-bold leading-tight", !p.alive && "line-through")} style={{ fontSize: Math.max(11, token * 0.15) }}>
+            <span
+              className={cn(
+                "w-full truncate font-bold leading-tight",
+                !p.alive && "line-through",
+                role?.team === "forastero" && coloredText
+              )}
+              style={{ fontSize: Math.max(11, token * 0.15) }}
+            >
               {p.name}
             </span>
             {showRoles && role && (
-              <span className={cn("w-full truncate leading-tight", !teamColors && "text-ink-muted")} style={{ fontSize: Math.max(9, token * 0.11) }}>
+              <span
+                className={cn("w-full truncate leading-tight", coloredText ?? "text-ink-muted")}
+                style={{ fontSize: Math.max(9, token * 0.11) }}
+              >
                 {role.name}
                 {["borracho", "lunatic"].includes(p.role) && p.drunkAs ? ` (${ROLES[p.drunkAs].name})` : ""}
               </span>
@@ -264,10 +419,25 @@ export default function SeatCircle({
   );
 }
 
-function StatusRow({ p, state, showRoles, extra = [], size, inwardX, inwardY, isExtreme, isTop, isSide }) {
+
+function StatusRow({ p, state, showRoles, extra = [], size, inwardX, inwardY, isExtreme, isTop, isSide  }) {
   const items = [];
-  items.push(...statusMarks(state, p, showRoles));
-  for (const e of extra) items.push(e);
+
+  if (showRoles) {
+    if (p.poisoned) items.push(["🧪", "Envenenado"]);
+    if (p.role === "borracho") items.push(["🍺", "Borracho"]);
+
+    if (state.redHerring && state.redHerring === p.role) {
+      items.push(["🔮", "Falso positivo de la Adivina"]);
+    }
+
+    if (state.redHerringPlayer === p.id) {
+      items.push(["🔮", "Falso positivo manual de la Adivina"]);
+    }
+  }  
+
+  // En Bad Moon Rising las marcas de estado ya vienen en extra (statusMarks): no repetir el ícono.
+  for (const e of extra) if (!items.some(([icon]) => icon === e[0])) items.push(e);
   if (!items.length) return null;
 
   const horizontal = inwardX >= 0 ? "right" : "left";
@@ -275,21 +445,25 @@ function StatusRow({ p, state, showRoles, extra = [], size, inwardX, inwardY, is
 
   return (
     <span
-      className="absolute flex gap-0.5"
-      style={{
-        ...(isTop ? { left: "50%", top: "100%" } : isSide ? { [horizontal]: 0, top: "50%" } : { [vertical]: 0, [horizontal]: 0 }),
+  className="absolute flex gap-0.5"
+  style={{
+    ...(isTop
+      ? { left: "50%", top: "100%" }
+      : isSide
+        ? { [horizontal]: 0, top: "50%" }
+        : { [vertical]: 0, [horizontal]: 0 }),
 
-        transform: isTop
-          ? "translate(-50%, -10%)"
-          : isSide
-            ? `translate(${inwardX >= 0 ? (horizontal === "left" ? "-10%" : "50%") : "-50%"}, -50%)`
-            : isExtreme
-              ? `translate(${horizontal === "left" ? "-30%" : "30%"}, ${vertical === "top" ? "-10%" : "85%"})`
-              : inwardX >= 0
-                ? `translate(${horizontal === "left" ? "-10%" : "50%"}, ${vertical === "top" ? "-10%" : "10%"})`
-                : `translate(-50%, ${vertical === "top" ? "-20%" : "20%"})`,
-      }}
-    >
+    transform: isTop
+  ? "translate(-50%, -10%)"
+  : isSide
+    ? `translate(${inwardX >= 0 ? (horizontal === "left" ? "-10%" : "50%") : "-50%"}, -50%)`
+    : isExtreme
+      ? `translate(${horizontal === "left" ? "-30%" : "30%"}, ${vertical === "top" ? "-10%" : "85%"})`
+      : inwardX >= 0
+        ? `translate(${horizontal === "left" ? "-10%" : "50%"}, ${vertical === "top" ? "-10%" : "10%"})`
+        : `translate(-50%, ${vertical === "top" ? "-20%" : "20%"})`,
+  }}
+  >
       {items.map(([icon, title], k) => (
         <span
           key={k}
@@ -307,3 +481,4 @@ function StatusRow({ p, state, showRoles, extra = [], size, inwardX, inwardY, is
     </span>
   );
 }
+
